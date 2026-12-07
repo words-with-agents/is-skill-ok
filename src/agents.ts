@@ -1,0 +1,175 @@
+import { access, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
+import { antigravitySkills, claudeCodeSkills, codexSkills, type SkillDetector } from "./detect.ts";
+
+export type AgentId = "claude-code" | "codex" | "antigravity";
+
+export interface Launch {
+  command: string;
+  args: string[];
+  /** Added to the environment of this process. */
+  env: Record<string, string>;
+}
+
+export interface LaunchInput {
+  prompt: string;
+  /** The project the agent runs in. The skill is already in `skillsDir` under it. */
+  work: string;
+  /** An empty folder the agent may use as its private home. */
+  home: string;
+  model?: string;
+}
+
+/** What is-skill-ok needs to know to run one agent CLI headless and read its JSON stream. */
+export interface Agent {
+  id: AgentId;
+  label: string;
+  /** Where the agent reads a project's skills, relative to the project. */
+  skillsDir: string;
+  /** Used when `--model` is not given. Undefined leaves the CLI's own default. */
+  defaultModel?: string;
+  detect: SkillDetector;
+  launch(input: LaunchInput): Promise<Launch>;
+}
+
+const claudeCode: Agent = {
+  id: "claude-code",
+  label: "Claude Code",
+  skillsDir: ".claude/skills",
+  defaultModel: "sonnet",
+  detect: claudeCodeSkills,
+  // Claude Code keeps the host home: its OAuth login refreshes in place, and a copy could rotate the host's token.
+  // `--setting-sources project` leaves out the user's settings, skills and plugins, `--strict-mcp-config` their MCP servers.
+  // Bash, Edit and Write are denied in print mode without allow rules, so nothing runs.
+  launch: async ({ prompt, model }) => ({
+    command: "claude",
+    args: [
+      "-p",
+      prompt,
+      ...(model ? ["--model", model] : []),
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--setting-sources",
+      "project",
+      "--strict-mcp-config",
+      "--no-session-persistence",
+      "--max-turns",
+      "3",
+    ],
+    env: {},
+  }),
+};
+
+/** The top-level `model*` keys and the `[model_providers.*]` tables: how Codex reaches its model, and nothing else. */
+export function codexModelConfig(config: string): string {
+  const kept: string[] = [];
+  let table: string | undefined;
+  for (const line of config.split("\n")) {
+    const header = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$/.exec(line);
+    if (header) table = header[1];
+    if (table === undefined ? /^\s*model\w*\s*=/.test(line) : table.startsWith("model_providers."))
+      kept.push(line);
+  }
+  return kept.join("\n");
+}
+
+const codex: Agent = {
+  id: "codex",
+  label: "Codex",
+  skillsDir: ".agents/skills",
+  detect: codexSkills,
+  // A private HOME and CODEX_HOME keep out the user's skills, AGENTS.md, MCP servers and plugins. The login and the
+  // model provider come along: auth.json, and the model keys and provider tables of config.toml.
+  launch: async ({ prompt, home, model }) => {
+    const host = process.env.CODEX_HOME ?? join(homedir(), ".codex");
+    const codexHome = join(home, ".codex");
+    await mkdir(codexHome, { recursive: true });
+    await copyFile(join(host, "auth.json"), join(codexHome, "auth.json"));
+    const config = await readFile(join(host, "config.toml"), "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      },
+    );
+    await writeFile(join(codexHome, "config.toml"), codexModelConfig(config));
+    return {
+      command: "codex",
+      args: [
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "-c",
+        'approval_policy="never"',
+        ...(model ? ["--model", model] : []),
+        prompt,
+      ],
+      env: { HOME: home, CODEX_HOME: codexHome },
+    };
+  },
+};
+
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** `agy` on PATH, else the copy T3 Code installs, which is how Antigravity is on this kind of machine without agy. */
+async function antigravityBinary(): Promise<string> {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (dir && (await exists(join(dir, "agy")))) return join(dir, "agy");
+  }
+  const versions = join(
+    homedir(),
+    ".t3/tools/antigravity-acp",
+    `${process.platform}-${process.arch}`,
+    "versions",
+  );
+  // No T3 Code install of Antigravity either.
+  for (const version of (await readdir(versions).catch(() => [])).toSorted((a, b) =>
+    b.localeCompare(a),
+  )) {
+    const binary = join(versions, version, "antigravity");
+    if (await exists(binary)) return binary;
+  }
+  throw new Error("Antigravity's CLI (agy) is not installed. Install it and sign in with Google.");
+}
+
+const antigravity: Agent = {
+  id: "antigravity",
+  label: "Antigravity",
+  skillsDir: ".agents/skills",
+  detect: antigravitySkills,
+  // Antigravity reads its login, global skills (~/.gemini/config/skills), MCP servers and rules under ~/.gemini. A
+  // private HOME with only a copy of the CLI's Google login keeps the rest out. Headless mode denies commands, which
+  // need --dangerously-skip-permissions, so the agent reads files but runs nothing.
+  launch: async ({ prompt, home, model }) => {
+    const cli = join(home, ".gemini/antigravity-cli");
+    await mkdir(cli, { recursive: true });
+    await copyFile(
+      join(homedir(), ".gemini/antigravity-cli/antigravity-oauth-token"),
+      join(cli, "antigravity-oauth-token"),
+    ).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      throw new Error(
+        "Antigravity is not signed in: ~/.gemini/antigravity-cli/antigravity-oauth-token is missing. Run agy and sign in with Google.",
+      );
+    });
+    return {
+      command: await antigravityBinary(),
+      args: ["-p", prompt, "--output-format", "stream-json", ...(model ? ["--model", model] : [])],
+      env: { HOME: home },
+    };
+  },
+};
+
+export const agents: Record<AgentId, Agent> = { "claude-code": claudeCode, codex, antigravity };
+
+export function isAgentId(value: string): value is AgentId {
+  return Object.hasOwn(agents, value);
+}
