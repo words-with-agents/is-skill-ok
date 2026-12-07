@@ -34,6 +34,15 @@ export interface RunOptions {
 
 const run = promisify(execFile);
 
+function killGroup(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    // The group has already exited.
+  }
+}
+
 function logName(item: TriggerCase, index: number): string {
   return `${item.id.replace(/[^\w.-]+/g, "-")}.run${index}.jsonl`;
 }
@@ -71,13 +80,15 @@ export async function runCase(
           cwd: work,
           env: { ...process.env, ...launch.env },
           stdio: ["ignore", "pipe", "pipe"],
+          // Its own process group, so a stop also ends the helpers it started.
+          detached: true,
         });
         let buffer = "";
         let stderr = "";
         let killed = false;
         const stop = () => {
           killed = true;
-          child.kill();
+          killGroup(child.pid);
         };
         const timer = setTimeout(stop, options.timeoutMs);
         child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -104,6 +115,7 @@ export async function runCase(
         child.on("error", reject);
         child.on("close", (code) => {
           clearTimeout(timer);
+          killGroup(child.pid);
           resolve({ code, stderr, killed });
         });
       },
@@ -133,7 +145,7 @@ export async function runCase(
     }
     return result;
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
@@ -148,7 +160,19 @@ export async function runEvals(evals: SkillEvals, options: RunOptions): Promise<
   await Promise.all(
     Array.from({ length: Math.min(options.jobs, queue.length) }, async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {
-        const result = await runCase(next.agent, evals, next.item, next.index, options);
+        const { agent, item, index } = next;
+        const result = await runCase(agent, evals, item, index, options).catch(
+          // One broken run, such as a temp folder that will not delete, should not throw away the others.
+          (error: Error): CaseResult => ({
+            agent: agent.id,
+            case: item,
+            run: index,
+            loaded: [],
+            hit: false,
+            pass: false,
+            error: error.message,
+          }),
+        );
         results.push(result);
         options.onResult?.(result);
       }

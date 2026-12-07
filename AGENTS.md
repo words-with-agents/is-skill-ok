@@ -8,6 +8,12 @@ Checks whether a coding agent loads a skill on its own for each prompt in the sk
 - Agent runs use the user's own signed-in CLIs, never an API key.
 - Eval runs cost real subscription quota: iterate with `--runs 1` and at most 3 agent runs at once.
 
+## Agents
+
+- Each agent is one entry in `src/agents.ts` (how to launch it in a throwaway project and home) and one detector in `src/detect.ts` (which JSON event means the skill loaded).
+- Detector fixtures in `test/fixtures/` are real event logs from `--logs`, with the home path replaced by `/home/user`. Replace them with new real logs when a CLI changes its output, never hand-edit them.
+- `~/.codex/config.toml` can hold secret provider headers: read only the keys you need from it, never print or commit the whole file.
+
 ## Quick checks
 
 | Change                        | Command                                   |

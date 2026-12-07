@@ -104,6 +104,13 @@ const codex: Agent = {
         "read-only",
         "-c",
         'approval_policy="never"',
+        // Without these, Codex clones the plugin marketplace into the private home in the background.
+        "--disable",
+        "plugins",
+        "--disable",
+        "remote_plugin",
+        "--disable",
+        "apps",
         ...(model ? ["--model", model] : []),
         prompt,
       ],
