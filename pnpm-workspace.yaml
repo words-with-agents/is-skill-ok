@@ -1,0 +1,12 @@
+packages:
+  - .
+
+catalogMode: prefer
+
+catalog:
+  "@types/node": ^26.6.6
+  knip: ^6.50.0
+  publint: ^0.3.25
+  tsrs: 0.20.1-ts7.1.0-beta
+  typescript: ^7.0.2
+  vite-plus: ^1.4.0

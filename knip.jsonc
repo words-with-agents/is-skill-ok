@@ -1,0 +1,5 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // vite.config.ts turns on `publint` for the pack, which knip does not see.
+  "ignoreDependencies": ["publint"],
+}
