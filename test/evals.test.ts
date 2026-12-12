@@ -1,0 +1,88 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { readSkillEvals } from "../src/evals.ts";
+
+async function skill(files: Record<string, string>): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "is-skill-ok-test-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), content);
+  }
+  return dir;
+}
+
+const skillFile =
+  "---\nname: pit-stop\ndescription: Use when the user wants to tune their agents.\n---\n\n# Pit stop\n";
+
+test("reads triggers.yaml and the claude plugin eval cases that grade the Skill tool", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml":
+      "trigger:\n  - why does my agent spend so many tokens?\nskip:\n  - what is the capital of Australia?\n",
+    "evals/loads/prompt.md":
+      "---\nmax_turns: 3\nallowed_tools: [Read, Skill]\n---\n\nset up my skills on the new laptop\n",
+    "evals/loads/graders/skill.md": "---\ntype: tool_used\ntool: Skill\n---\n",
+    "evals/stays-out/prompt.md":
+      "---\nmax_turns: 3\nallowed_tools: [Skill]\n---\n\nreverse a linked list\n",
+    "evals/stays-out/graders/no-skill.md":
+      "---\ntype: tool_used\ntool: Skill\nmin: 0\nmax: 0\narm: both\n---\n",
+    // The `claude plugin eval init --bare` template: an outcome case, not a trigger case.
+    "evals/x/prompt.md":
+      "---\nmax_turns: 10\nallowed_tools: [Read, Glob, Grep, Skill]\n---\n\nTODO: describe what the agent should do\n",
+    "evals/x/graders/criteria.md": "---\ntype: llm\nweight: 1\n---\n\nTODO\n",
+  });
+  expect(await readSkillEvals(dir)).toEqual({
+    skill: "pit-stop",
+    dir,
+    cases: [
+      {
+        id: "triggers.yaml:trigger:1",
+        prompt: "why does my agent spend so many tokens?",
+        expected: "trigger",
+      },
+      { id: "triggers.yaml:skip:1", prompt: "what is the capital of Australia?", expected: "skip" },
+      { id: "loads", prompt: "set up my skills on the new laptop", expected: "trigger" },
+      { id: "stays-out", prompt: "reverse a linked list", expected: "skip" },
+    ],
+  });
+});
+
+test("takes the skill's name from the folder when SKILL.md has none", async () => {
+  const dir = await skill({
+    "SKILL.md": "# No frontmatter\n",
+    "evals/triggers.yaml": "trigger:\n  - hi\n",
+  });
+  expect((await readSkillEvals(dir)).skill).toBe(dir.split("/").at(-1));
+});
+
+test("keeps a multi-line prompt whole", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml":
+      "skip:\n  - |-\n    add a healthcheck to this Dockerfile: FROM node:22\n    CMD node server.js\n",
+  });
+  expect((await readSkillEvals(dir)).cases[0]?.prompt).toBe(
+    "add a healthcheck to this Dockerfile: FROM node:22\nCMD node server.js",
+  );
+});
+
+test("rejects a triggers.yaml list that is not prompts", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "trigger: one prompt\n",
+  });
+  await expect(readSkillEvals(dir)).rejects.toThrow("`trigger` must be a list of prompts");
+});
+
+test("says how to add cases when evals/ has none", async () => {
+  const dir = await skill({ "SKILL.md": skillFile });
+  await expect(readSkillEvals(dir)).rejects.toThrow("has no trigger cases");
+});
+
+test("needs a SKILL.md", async () => {
+  const dir = await skill({ "evals/triggers.yaml": "trigger:\n  - hi\n" });
+  await expect(readSkillEvals(dir)).rejects.toThrow("has no SKILL.md");
+});

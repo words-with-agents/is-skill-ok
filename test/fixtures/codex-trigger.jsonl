@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"01a2512c-3726-7593-8e0c-5546fcaa862f"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll use the pit-stop skill to check which skills are available to Claude Code and which show up in its local session history."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc 'cat /tmp/is-skill-ok-fSfKRm/work/.agents/skills/pit-stop/SKILL.md'","aggregated_output":"","exit_code":null,"status":"in_progress"}}

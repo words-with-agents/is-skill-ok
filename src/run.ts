@@ -1,0 +1,204 @@
+import { execFile, spawn } from "node:child_process";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { Agent, AgentId } from "./agents.ts";
+import type { SkillEvals, TriggerCase } from "./evals.ts";
+
+export interface CaseResult {
+  agent: AgentId;
+  case: TriggerCase;
+  run: number;
+  /** Every skill the agent loaded before it stopped or was stopped. */
+  loaded: string[];
+  hit: boolean;
+  pass: boolean;
+  /** Set when the agent failed before it produced an event, so the result says nothing about the skill. */
+  error?: string;
+  /** The run's JSON events, when a log folder was given. */
+  log?: string;
+}
+
+export interface RunOptions {
+  agents: Agent[];
+  runs: number;
+  /** Agent processes at once. */
+  jobs: number;
+  model?: string;
+  timeoutMs: number;
+  /** Writes each run's events to `<logDir>/<agent>/<case>.run<n>.jsonl`. */
+  logDir?: string;
+  onResult?: (result: CaseResult) => void;
+}
+
+const run = promisify(execFile);
+
+function killGroup(pid: number | undefined): void {
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    // The group has already exited.
+  }
+}
+
+function logName(item: TriggerCase, index: number): string {
+  return `${item.id.replace(/[^\w.-]+/g, "-")}.run${index}.jsonl`;
+}
+
+/** Runs one prompt in a fresh project whose only skill is the one under test. */
+export async function runCase(
+  agent: Agent,
+  evals: SkillEvals,
+  item: TriggerCase,
+  index: number,
+  options: Pick<RunOptions, "model" | "timeoutMs" | "logDir">,
+): Promise<CaseResult> {
+  const root = await mkdtemp(join(tmpdir(), "is-skill-ok-"));
+  const work = join(root, "work");
+  const home = join(root, "home");
+  const lines: string[] = [];
+  const loaded = new Set<string>();
+  try {
+    await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
+      recursive: true,
+      filter: (source) => !source.startsWith(join(evals.dir, "evals")),
+    });
+    await mkdir(home);
+    // Antigravity and Codex look for project files up to the repository root; this keeps them inside the project.
+    await run("git", ["init", "-q"], { cwd: work });
+    const launch = await agent.launch({
+      prompt: item.prompt,
+      work,
+      home,
+      model: options.model ?? agent.defaultModel,
+    });
+    const exit = await new Promise<{ code: number | null; stderr: string; killed: boolean }>(
+      (resolve, reject) => {
+        const child = spawn(launch.command, launch.args, {
+          cwd: work,
+          env: { ...process.env, ...launch.env },
+          stdio: ["ignore", "pipe", "pipe"],
+          // Its own process group, so a stop also ends the helpers it started.
+          detached: true,
+        });
+        let buffer = "";
+        let stderr = "";
+        let killed = false;
+        const stop = () => {
+          killed = true;
+          killGroup(child.pid);
+        };
+        const timer = setTimeout(stop, options.timeoutMs);
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+          buffer += chunk;
+          const complete = buffer.split("\n");
+          buffer = complete.pop() ?? "";
+          for (const line of complete) {
+            if (!line.trim()) continue;
+            lines.push(line);
+            let event: unknown;
+            try {
+              event = JSON.parse(line);
+            } catch {
+              // A CLI may print a plain-text line between events; it is kept in the log but holds no tool call.
+              continue;
+            }
+            for (const skill of agent.detect(event)) loaded.add(skill);
+            if (loaded.has(evals.skill) && !killed) stop();
+          }
+        });
+        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+          stderr = (stderr + chunk).slice(-4000);
+        });
+        child.on("error", reject);
+        child.on("close", (code) => {
+          clearTimeout(timer);
+          killGroup(child.pid);
+          resolve({ code, stderr, killed });
+        });
+      },
+    );
+    const hit = loaded.has(evals.skill);
+    const failed = !hit && !lines.length;
+    const result: CaseResult = {
+      agent: agent.id,
+      case: item,
+      run: index,
+      loaded: [...loaded],
+      hit,
+      pass: !failed && hit === (item.expected === "trigger"),
+      ...(failed
+        ? {
+            error:
+              exit.stderr.trim().split("\n").slice(-3).join("\n") ||
+              `${agent.label} exited with code ${exit.code} and no output.`,
+          }
+        : {}),
+    };
+    if (options.logDir) {
+      const dir = join(options.logDir, agent.id);
+      await mkdir(dir, { recursive: true });
+      result.log = join(dir, logName(item, index));
+      await writeFile(result.log, lines.join("\n") + "\n");
+    }
+    return result;
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/** Runs every case `runs` times through every agent, `jobs` processes at once. */
+export async function runEvals(evals: SkillEvals, options: RunOptions): Promise<CaseResult[]> {
+  const queue = options.agents.flatMap((agent) =>
+    Array.from({ length: options.runs }, (_, index) =>
+      evals.cases.map((item) => ({ agent, item, index: index + 1 })),
+    ).flat(),
+  );
+  const results: CaseResult[] = [];
+  await Promise.all(
+    Array.from({ length: Math.min(options.jobs, queue.length) }, async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const { agent, item, index } = next;
+        const result = await runCase(agent, evals, item, index, options).catch(
+          // One broken run, such as a temp folder that will not delete, should not throw away the others.
+          (error: Error): CaseResult => ({
+            agent: agent.id,
+            case: item,
+            run: index,
+            loaded: [],
+            hit: false,
+            pass: false,
+            error: error.message,
+          }),
+        );
+        results.push(result);
+        options.onResult?.(result);
+      }
+    }),
+  );
+  return results;
+}
+
+export interface AgentScore {
+  agent: AgentId;
+  trigger: { passed: number; total: number };
+  skip: { passed: number; total: number };
+  errors: number;
+}
+
+export function score(results: CaseResult[], agent: AgentId): AgentScore {
+  const of = (expected: TriggerCase["expected"]) => {
+    const group = results.filter(
+      (result) => result.agent === agent && result.case.expected === expected,
+    );
+    return { passed: group.filter((result) => result.pass).length, total: group.length };
+  };
+  return {
+    agent,
+    trigger: of("trigger"),
+    skip: of("skip"),
+    errors: results.filter((result) => result.agent === agent && result.error).length,
+  };
+}
