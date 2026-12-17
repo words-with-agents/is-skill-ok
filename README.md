@@ -9,12 +9,13 @@ Requires Node.js 22.12+.
 
 ## Preview the cases
 
-Start an npm project with `{}` in `package.json`.
-
-1. Install `is-skill-ok`.
+1. Build (Git, Node 24, pnpm 12). Stay at checkout root.
 
 ```sh
-npm install is-skill-ok
+git clone --depth 1 https://github.com/words-with-agents/is-skill-ok.git
+cd is-skill-ok
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
 2. Save `SKILL.md` (frontmatter `name`) and `evals/triggers.yaml` cases (`trigger` loads, `skip` stays out).
@@ -47,7 +48,7 @@ const evals = await readSkillEvals("./skills/pit-stop");
 console.log(JSON.stringify(evals, null, 2));
 ```
 
-4. Run it.
+4. Run.
 
 ```sh
 node example.mjs
@@ -85,7 +86,7 @@ Live runs spend quota, needing Git and signed-in selected CLIs (`claude`, `codex
 Runs `claude` twice (iterate: `--runs 1`, max `3` jobs).
 
 ```sh
-npx is-skill-ok ./skills/pit-stop --agents claude-code --jobs 1
+node dist/cli.mjs ./skills/pit-stop --agents claude-code --jobs 1
 ```
 
 Simulated scores show formatting only.
