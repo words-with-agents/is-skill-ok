@@ -30,3 +30,4 @@ Checks whether a coding agent loads a skill on its own for each prompt in the sk
 - A fallback needs a caller that produces that input.
 - Commit messages and PR titles are conventional commits: `type(scope): summary`, lowercase after the colon.
 - Keep plans, notes and status reports out of the repository.
+- Follow [docs/STRUCTURE.md](docs/STRUCTURE.md) for the README sections, examples and length.
