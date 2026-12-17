@@ -1,48 +1,122 @@
 # is-skill-ok
 
-is-skill-ok checks whether a coding agent loads a skill on its own for a given prompt. It runs each prompt in the skill's `evals/` folder through Claude Code, Codex and Antigravity, using the CLIs signed in on your machine, and reports which should-trigger prompts loaded the skill and which should-not prompts stayed out.
+Check if Claude Code, Codex or Antigravity signals a skill load for a prompt.
 
-## Check a skill
+- Preview cases locally without quota.
+- Live runs use your CLIs. `is-skill-ok` adds no OS sandbox. Only Codex gets `--sandbox read-only`.
 
-With Node.js 22.12 or later and at least one of `claude`, `codex` and `agy` signed in:
+Requires Node.js 22.12+.
+
+## Preview the cases
+
+1. Build (Git, Node 24, pnpm 12). Stay at checkout root.
 
 ```sh
-npx is-skill-ok ./skills/pit-stop
-npx is-skill-ok ./skills/pit-stop --agents claude-code,codex --runs 3
+git clone --depth 1 https://github.com/words-with-agents/is-skill-ok.git
+cd is-skill-ok
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
+2. Save `SKILL.md` (frontmatter `name`) and `evals/triggers.yaml` cases (`trigger` loads, `skip` stays out).
+
+`skills/pit-stop/SKILL.md`
+
+```md
+---
+name: pit-stop
+description: Use when the user wants to tune their agents.
+---
+
+# Pit stop
 ```
-pass   claude-code  trigger  which of my skills does Claude actually use?  [pit-stop]
-pass   codex        skip     write a function that reverses a linked list in TypeScript
-...
-Claude Code: loaded pit-stop on 12/12 should-trigger prompts, stayed out of 7/7 should-not prompts
-```
 
-| Option            | Default                                                |                                                       |
-| ----------------- | ------------------------------------------------------ | ----------------------------------------------------- |
-| `--agents <list>` | `claude-code,codex,antigravity`                        | The agents to run                                     |
-| `--runs <n>`      | `1`                                                    | Runs per prompt                                       |
-| `--jobs <n>`      | `3`                                                    | Agent processes at once, at most 3                    |
-| `--model <model>` | `sonnet` for Claude Code, the CLI's own for the others | The model of every run                                |
-| `--timeout <s>`   | `240`                                                  | Stops a run that has not loaded the skill             |
-| `--logs <dir>`    | none                                                   | Keeps each run's JSON events, to read a session again |
-| `--json`          |                                                        | Prints the results as JSON                            |
-
-Every run uses your subscription's quota.
-
-## The evals/ folder
-
-`evals/triggers.yaml` lists the prompts:
+`skills/pit-stop/evals/triggers.yaml`
 
 ```yaml
 trigger:
-  - set up my skills on the new laptop
-  - ¿por qué mi agente gasta tantos tokens?
+  - why does my agent spend so many tokens?
 skip:
-  - write a function that reverses a linked list in TypeScript
+  - what is the capital of Australia?
 ```
 
-is-skill-ok also reads the cases of [`claude plugin eval`](https://code.claude.com/docs/en/plugins) in the same folder. A case is `evals/<case>/prompt.md`, whose body is the prompt, with graders in `evals/<case>/graders/*.md`. A case whose graders include `type: tool_used` with `tool: Skill` is a trigger case: with `max: 0` the skill must stay out, otherwise it must load. Other cases are left to `claude plugin eval`.
+3. Save `example.mjs`.
+
+```js
+import { readSkillEvals } from "is-skill-ok";
+const evals = await readSkillEvals("./skills/pit-stop");
+console.log(JSON.stringify(evals, null, 2));
+```
+
+4. Run.
+
+```sh
+node example.mjs
+```
+
+```json [Output]
+{
+  "skill": "pit-stop",
+  "dir": "./skills/pit-stop",
+  "cases": [
+    {
+      "id": "triggers.yaml:trigger:1",
+      "prompt": "why does my agent spend so many tokens?",
+      "expected": "trigger"
+    },
+    {
+      "id": "triggers.yaml:skip:1",
+      "prompt": "what is the capital of Australia?",
+      "expected": "skip"
+    }
+  ]
+}
+```
+
+Next: [Live check](#check-one-agent) or [folder cases](#add-folder-cases).
+
+```text
+Run only the local example.mjs preview in https://github.com/words-with-agents/is-skill-ok#readme and show its JSON output without launching any agent.
+```
+
+## Check one agent
+
+Live runs spend quota, needing Git and signed-in selected CLIs (`claude`, `codex`, `agy`). Defaults attempt all three. Missing logins can fail.
+
+Runs `claude` twice (iterate: `--runs 1`, max `3` jobs).
+
+```sh
+node dist/cli.mjs ./skills/pit-stop --agents claude-code --jobs 1
+```
+
+Simulated scores show formatting only.
+
+```text
+pass   claude-code  trigger  why does my agent spend so many tokens?  [pit-stop]
+pass   claude-code  skip     what is the capital of Australia?
+
+Claude Code: loaded pit-stop on 1/1 should-trigger prompts, stayed out of 1/1 should-not prompts
+```
+
+`trigger` needs target detection. Without it, `skip` passes on any nonblank newline-terminated stdout line, even non-JSON with exit `2`. `FAIL` marks mismatches, `ERROR` run errors (flattened newlines). All pass exits `0`, else `1`. CLI setup errors reach stderr and exit `1` even with `--json`.
+
+## Add folder cases
+
+Optional `triggers.yaml` works beside [`claude plugin eval`](https://code.claude.com/docs/en/plugins) folders (`evals/<case>/prompt.md`, `graders/*.md`). The first filename-sorted `type: tool_used`, `tool: Skill` grader sets `skip` for numeric `max: 0`, else `trigger`. Cases without one are ignored.
+
+Add six files. YAML triggers precede skips, then folders.
+
+`skills/pit-stop/evals/stays-out/prompt.md`
+
+```md
+---
+max_turns: 3
+---
+
+reverse a linked list
+```
+
+`skills/pit-stop/evals/stays-out/graders/no-skill.md`
 
 ```md
 ---
@@ -54,17 +128,90 @@ arm: both
 ---
 ```
 
-## How a run works
+`skills/pit-stop/evals/loads/prompt.md`
 
-Each prompt runs once per agent in a new temporary project whose only project skill is the one under test, and stops at the first load of the skill or at the time limit.
+```md
+set up my skills on the new laptop
+```
 
-| Agent       | Where the skill goes    | What counts as a load                                  | What is kept out                                                                                   |
-| ----------- | ----------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Claude Code | `.claude/skills/<name>` | A `Skill` tool call with `skill: <name>`               | Your settings, skills, plugins and MCP servers (`--setting-sources project --strict-mcp-config`)   |
-| Codex       | `.agents/skills/<name>` | A shell command that reads `<name>/SKILL.md`           | Everything in `~/.codex` but the login and model provider, and `~/.agents`, through a private home |
-| Antigravity | `.agents/skills/<name>` | A tool step, such as `read_file`, on `<name>/SKILL.md` | Everything in `~/.gemini` but the CLI's Google login, through a private home                       |
+`skills/pit-stop/evals/loads/graders/skill.md`
 
-The agents run read-only: Claude Code and Antigravity deny commands in print mode, and Codex runs in its `read-only` sandbox.
+```md
+---
+type: tool_used
+tool: Skill
+---
+```
+
+`skills/pit-stop/evals/other/prompt.md`
+
+```md
+evaluate the result
+```
+
+`skills/pit-stop/evals/other/graders/criteria.md`
+
+```md
+---
+type: llm
+---
+```
+
+```sh
+node example.mjs
+```
+
+```json [Output]
+{
+  "skill": "pit-stop",
+  "dir": "./skills/pit-stop",
+  "cases": [
+    {
+      "id": "triggers.yaml:trigger:1",
+      "prompt": "why does my agent spend so many tokens?",
+      "expected": "trigger"
+    },
+    {
+      "id": "triggers.yaml:skip:1",
+      "prompt": "what is the capital of Australia?",
+      "expected": "skip"
+    },
+    {
+      "id": "loads",
+      "prompt": "set up my skills on the new laptop",
+      "expected": "trigger"
+    },
+    {
+      "id": "stays-out",
+      "prompt": "reverse a linked list",
+      "expected": "skip"
+    }
+  ]
+}
+```
+
+## Agent behavior
+
+Runs inherit your environment in temporary Git projects containing only this skill. First target detection or post-setup timeout attempts process-group `SIGTERM` without forced kill.
+
+| Agent       | Skill                   | Load signal                                     | Home and limits                                                                                                                                                      |
+| ----------- | ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `.claude/skills/<name>` | Assistant `Skill` (`input.skill`)               | Caller home (OAuth), `--setting-sources project`, `--strict-mcp-config`, print mode                                                                                  |
+| Codex       | `.agents/skills/<name>` | Command mentions `<name>/SKILL.md` (unverified) | Private `HOME`/`CODEX_HOME` with `auth.json`, `config.toml` top-level `model*`/`model_providers.*` (headers too) from `CODEX_HOME`/`~/.codex`, `--sandbox read-only` |
+| Antigravity | `.agents/skills/<name>` | Tool parameter matches `<name>/SKILL.md`        | Private home with `~/.gemini/antigravity-cli/antigravity-oauth-token`, print mode                                                                                    |
+
+## Options
+
+| Flag              | Default                         | Effect                                                                                                                     |
+| ----------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--agents <list>` | `claude-code,codex,antigravity` | Comma-separated IDs                                                                                                        |
+| `--runs <n>`      | `1`                             | Runs/prompt/agent                                                                                                          |
+| `--jobs <n>`      | `3`                             | Parallel (`1`–`3`)                                                                                                         |
+| `--model <model>` | `sonnet` (Claude), CLI default  | Same model, all agents                                                                                                     |
+| `--timeout <s>`   | `240`                           | Seconds to `SIGTERM`                                                                                                       |
+| `--logs <dir>`    | none                            | Overwrites `<dir>/<agent>/<case>.run<n>.jsonl`. Exposes nonblank newline-terminated stdout, including non-JSON. No stderr. |
+| `--json`          | off                             | JSON (`skill`, `scores`, `results`)                                                                                        |
+| `-h`, `--help`    | —                               | Usage, exit `0`, no runs                                                                                                   |
 
 ## License
 
