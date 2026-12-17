@@ -3,7 +3,7 @@
 Check if Claude Code, Codex or Antigravity signals a skill load for a prompt.
 
 - Preview cases locally without quota.
-- Live runs use your CLIs without an OS sandbox.
+- Live runs use your CLIs. `is-skill-ok` adds no OS sandbox. Only Codex gets `--sandbox read-only`.
 
 Requires Node.js 22.12+.
 
@@ -17,7 +17,7 @@ Start an npm project with `{}` in `package.json`.
 npm install is-skill-ok
 ```
 
-2. Save `SKILL.md` (frontmatter `name`) and `evals/triggers.yaml`: `trigger` loads, `skip` stays out.
+2. Save `SKILL.md` (frontmatter `name`) and `evals/triggers.yaml` cases (`trigger` loads, `skip` stays out).
 
 `skills/pit-stop/SKILL.md`
 
@@ -39,7 +39,7 @@ skip:
   - what is the capital of Australia?
 ```
 
-3. Save `example.mjs` to inspect cases without agents.
+3. Save `example.mjs`.
 
 ```js
 import { readSkillEvals } from "is-skill-ok";
@@ -72,7 +72,7 @@ node example.mjs
 }
 ```
 
-Next: [Check](#check-one-agent) for live runs, or [Folders](#add-folder-cases) for case folders.
+Next: [Live check](#check-one-agent) or [folder cases](#add-folder-cases).
 
 ```text
 Run only the local example.mjs preview in https://github.com/words-with-agents/is-skill-ok#readme and show its JSON output without launching any agent.
@@ -80,15 +80,15 @@ Run only the local example.mjs preview in https://github.com/words-with-agents/i
 
 ## Check one agent
 
-Live runs need `git`, quota and signed-in CLIs (`claude`, `codex`, `agy`). Omitting `--agents` runs all three, so missing logins can fail.
+Live runs spend quota, needing Git and signed-in selected CLIs (`claude`, `codex`, `agy`). Defaults attempt all three. Missing logins can fail.
 
-This runs `claude` twice (iterate with `--runs 1`, max 3 jobs).
+Runs `claude` twice (iterate: `--runs 1`, max `3` jobs).
 
 ```sh
 npx is-skill-ok ./skills/pit-stop --agents claude-code --jobs 1
 ```
 
-This fixture simulates format only, not live scores.
+Simulated scores show formatting only.
 
 ```text
 pass   claude-code  trigger  why does my agent spend so many tokens?  [pit-stop]
@@ -97,13 +97,13 @@ pass   claude-code  skip     what is the capital of Australia?
 Claude Code: loaded pit-stop on 1/1 should-trigger prompts, stayed out of 1/1 should-not prompts
 ```
 
-`FAIL` marks mismatches and `ERROR` logs failures (flattened newlines). A `skip` passes without a load given any nonblank newline-terminated stdout line, even non-JSON or nonzero exit. Exits `0` if all pass, else `1` (stderr setup errors even with `--json`).
+`trigger` needs target detection. Without it, `skip` passes on any nonblank newline-terminated stdout line, even non-JSON with exit `2`. `FAIL` marks mismatches, `ERROR` run errors (flattened newlines). All pass exits `0`, else `1`. CLI setup errors reach stderr and exit `1` even with `--json`.
 
 ## Add folder cases
 
-Optional `triggers.yaml` works beside [`claude plugin eval`](https://code.claude.com/docs/en/plugins) folders (`evals/<case>/prompt.md`, `graders/*.md`). The first sorted `type: tool_used`, `tool: Skill` grader sets `skip` for numeric `max: 0`, else `trigger`, ignoring others.
+Optional `triggers.yaml` works beside [`claude plugin eval`](https://code.claude.com/docs/en/plugins) folders (`evals/<case>/prompt.md`, `graders/*.md`). The first filename-sorted `type: tool_used`, `tool: Skill` grader sets `skip` for numeric `max: 0`, else `trigger`. Cases without one are ignored.
 
-Add these six files and run `node example.mjs` (YAML triggers, skips, then folders).
+Add six files. YAML triggers precede skips, then folders.
 
 `skills/pit-stop/evals/stays-out/prompt.md`
 
@@ -191,26 +191,26 @@ node example.mjs
 
 ## Agent behavior
 
-Each run creates a temporary Git project with only this skill, inheriting your environment. First load or post-setup timeout sends process-group `SIGTERM` (no forced kill).
+Runs inherit your environment in temporary Git projects containing only this skill. First target detection or post-setup timeout attempts process-group `SIGTERM` without forced kill.
 
-| Agent       | Skill                   | Load signal                                     | Home and limits                                                                                                                               |
-| ----------- | ----------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | `.claude/skills/<name>` | Assistant `Skill` (`input.skill`)               | Caller home (OAuth), `--setting-sources project`, `--strict-mcp-config`, print mode                                                           |
-| Codex       | `.agents/skills/<name>` | Command mentions `<name>/SKILL.md` (unverified) | Private `HOME`/`CODEX_HOME` with `auth.json`, `model*`, `model_providers.*` (headers too) from `CODEX_HOME`/`~/.codex`, `--sandbox read-only` |
-| Antigravity | `.agents/skills/<name>` | Tool parameter matches `<name>/SKILL.md`        | Private home with `~/.gemini/antigravity-cli/antigravity-oauth-token`, print mode                                                             |
+| Agent       | Skill                   | Load signal                                     | Home and limits                                                                                                                                                      |
+| ----------- | ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `.claude/skills/<name>` | Assistant `Skill` (`input.skill`)               | Caller home (OAuth), `--setting-sources project`, `--strict-mcp-config`, print mode                                                                                  |
+| Codex       | `.agents/skills/<name>` | Command mentions `<name>/SKILL.md` (unverified) | Private `HOME`/`CODEX_HOME` with `auth.json`, `config.toml` top-level `model*`/`model_providers.*` (headers too) from `CODEX_HOME`/`~/.codex`, `--sandbox read-only` |
+| Antigravity | `.agents/skills/<name>` | Tool parameter matches `<name>/SKILL.md`        | Private home with `~/.gemini/antigravity-cli/antigravity-oauth-token`, print mode                                                                                    |
 
 ## Options
 
-| Flag              | Default                         | Effect                                                                                           |
-| ----------------- | ------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `--agents <list>` | `claude-code,codex,antigravity` | Agents                                                                                           |
-| `--runs <n>`      | `1`                             | Runs/prompt                                                                                      |
-| `--jobs <n>`      | `3`                             | Parallel (`1`–`3`)                                                                               |
-| `--model <model>` | `sonnet` (Claude), CLI default  | Model                                                                                            |
-| `--timeout <s>`   | `240`                           | Seconds to `SIGTERM`                                                                             |
-| `--logs <dir>`    | none                            | Overwrites `<dir>/<agent>/<case>.run<n>.jsonl` (stdout plus non-JSON, no stderr, exposes events) |
-| `--json`          | off                             | JSON (`skill`, `scores`, `results`)                                                              |
-| `-h`, `--help`    | —                               | Usage, exit `0`, no runs                                                                         |
+| Flag              | Default                         | Effect                                                                                                                     |
+| ----------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--agents <list>` | `claude-code,codex,antigravity` | Comma-separated IDs                                                                                                        |
+| `--runs <n>`      | `1`                             | Runs/prompt/agent                                                                                                          |
+| `--jobs <n>`      | `3`                             | Parallel (`1`–`3`)                                                                                                         |
+| `--model <model>` | `sonnet` (Claude), CLI default  | Same model, all agents                                                                                                     |
+| `--timeout <s>`   | `240`                           | Seconds to `SIGTERM`                                                                                                       |
+| `--logs <dir>`    | none                            | Overwrites `<dir>/<agent>/<case>.run<n>.jsonl`. Exposes nonblank newline-terminated stdout, including non-JSON. No stderr. |
+| `--json`          | off                             | JSON (`skill`, `scores`, `results`)                                                                                        |
+| `-h`, `--help`    | —                               | Usage, exit `0`, no runs                                                                                                   |
 
 ## License
 
