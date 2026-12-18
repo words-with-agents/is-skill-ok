@@ -10,4 +10,5 @@ catalog:
   tsrs: 0.20.1-ts7.1.0-beta
   typescript: ^7.0.2
   vite-plus: ^1.4.0
+  whohosts: https://pkg.pr.new/words-with-agents/whohosts@9266107
   yaml: ^2.9.1

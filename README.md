@@ -202,16 +202,16 @@ Runs inherit your environment in temporary Git projects containing only this ski
 
 ## Options
 
-| Flag              | Default                         | Effect                                                                                                                     |
-| ----------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `--agents <list>` | `claude-code,codex,antigravity` | Comma-separated IDs                                                                                                        |
-| `--runs <n>`      | `1`                             | Runs/prompt/agent                                                                                                          |
-| `--jobs <n>`      | `3`                             | Parallel (`1`–`3`)                                                                                                         |
-| `--model <model>` | `sonnet` (Claude), CLI default  | Same model, all agents                                                                                                     |
-| `--timeout <s>`   | `240`                           | Seconds to `SIGTERM`                                                                                                       |
-| `--logs <dir>`    | none                            | Overwrites `<dir>/<agent>/<case>.run<n>.jsonl`. Exposes nonblank newline-terminated stdout, including non-JSON. No stderr. |
-| `--json`          | off                             | JSON (`skill`, `scores`, `results`)                                                                                        |
-| `-h`, `--help`    | —                               | Usage, exit `0`, no runs                                                                                                   |
+| Flag              | Default                             | Effect                                                                                                                     |
+| ----------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--agents <list>` | `claude-code,codex,antigravity-cli` | Comma-separated IDs (aliases such as `claude` work)                                                                        |
+| `--runs <n>`      | `1`                                 | Runs/prompt/agent                                                                                                          |
+| `--jobs <n>`      | `3`                                 | Parallel (`1`–`3`)                                                                                                         |
+| `--model <model>` | `sonnet` (Claude), CLI default      | Same model, all agents                                                                                                     |
+| `--timeout <s>`   | `240`                               | Seconds to `SIGTERM`                                                                                                       |
+| `--logs <dir>`    | none                                | Overwrites `<dir>/<agent>/<case>.run<n>.jsonl`. Exposes nonblank newline-terminated stdout, including non-JSON. No stderr. |
+| `--json`          | off                                 | JSON (`skill`, `scores`, `results`)                                                                                        |
+| `-h`, `--help`    | —                                   | Usage, exit `0`, no runs                                                                                                   |
 
 ## License
 

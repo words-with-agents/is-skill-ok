@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type AgentId, agents, isAgentId } from "./agents.ts";
+import { agents, toAgentId } from "./agents.ts";
 import { readSkillEvals } from "./evals.ts";
 import { type CaseResult, runEvals, score } from "./run.ts";
 
@@ -12,7 +12,7 @@ whose only skill is this one, and reports which should-trigger prompts loaded th
 should-not prompts stayed out.
 
 Options:
-  --agents <list>   Comma-separated: claude-code, codex, antigravity (default: all three)
+  --agents <list>   Comma-separated: claude-code, codex, antigravity-cli (default: all three)
   --runs <n>        Runs per prompt (default: 1)
   --jobs <n>        Agent processes at once, 1 to 3 (default: 3)
   --model <model>   Model for every agent run (default: sonnet for Claude Code, the CLI's own for the others)
@@ -58,13 +58,15 @@ async function main(): Promise<number> {
     console.log(help);
     return values.help ? 0 : 1;
   }
-  const ids = values.agents.split(",").map((id) => id.trim());
-  const unknown = ids.filter((id) => !isAgentId(id));
-  if (unknown.length)
-    throw new Error(`Unknown agent ${unknown.join(", ")}. Use ${Object.keys(agents).join(", ")}.`);
+  const names = values.agents.split(",").map((id) => id.trim());
+  const ids = names.flatMap((name) => toAgentId(name) ?? []);
+  if (ids.length < names.length)
+    throw new Error(
+      `Unknown agent ${names.filter((name) => !toAgentId(name)).join(", ")}. Use ${Object.keys(agents).join(", ")}.`,
+    );
   const evals = await readSkillEvals(resolve(dir));
   const results = await runEvals(evals, {
-    agents: (ids as AgentId[]).map((id) => agents[id]),
+    agents: ids.map((id) => agents[id]),
     runs: count("runs", values.runs),
     jobs: count("jobs", values.jobs, 3),
     model: values.model,
@@ -72,7 +74,7 @@ async function main(): Promise<number> {
     logDir: values.logs && resolve(values.logs),
     onResult: values.json ? undefined : (result) => console.log(line(result)),
   });
-  const scores = (ids as AgentId[]).map((id) => score(results, id));
+  const scores = ids.map((id) => score(results, id));
   if (values.json) console.log(JSON.stringify({ skill: evals.skill, scores, results }, null, 2));
   else {
     console.log("");
