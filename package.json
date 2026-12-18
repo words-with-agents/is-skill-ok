@@ -32,6 +32,7 @@
     "knip": "knip"
   },
   "dependencies": {
+    "whohosts": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {

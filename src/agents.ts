@@ -1,9 +1,12 @@
 import { access, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { type Adapter, adapters } from "whohosts/adapters";
+import { normalizeHostId } from "whohosts";
+import { agentLocations } from "whohosts/paths";
 import { antigravitySkills, claudeCodeSkills, codexSkills, type SkillDetector } from "./detect.ts";
 
-export type AgentId = "claude-code" | "codex" | "antigravity";
+export type AgentId = "claude-code" | "codex" | "antigravity-cli";
 
 export interface Launch {
   command: string;
@@ -83,7 +86,7 @@ const codex: Agent = {
   // A private HOME and CODEX_HOME keep out the user's skills, AGENTS.md, MCP servers and plugins. The login and the
   // model provider come along: auth.json, and the model keys and provider tables of config.toml.
   launch: async ({ prompt, home, model }) => {
-    const host = process.env.CODEX_HOME ?? join(homedir(), ".codex");
+    const host = agentLocations("codex", { home: homedir(), env: process.env }).home;
     const codexHome = join(home, ".codex");
     await mkdir(codexHome, { recursive: true });
     await copyFile(join(host, "auth.json"), join(codexHome, "auth.json"));
@@ -126,29 +129,35 @@ async function exists(path: string): Promise<boolean> {
   );
 }
 
-/** `agy` on PATH, else the copy T3 Code installs, which is how Antigravity is on this kind of machine without agy. */
-async function antigravityBinary(): Promise<string> {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (dir && (await exists(join(dir, "agy")))) return join(dir, "agy");
-  }
-  const versions = join(
-    homedir(),
-    ".t3/tools/antigravity-acp",
-    `${process.platform}-${process.arch}`,
-    "versions",
-  );
-  // No T3 Code install of Antigravity either.
+/** The `antigravity` binary under the newest version of an ACP install that a host app keeps, if any. */
+async function installedBinary(root: string): Promise<string | undefined> {
+  const versions = join(root, `${process.platform}-${process.arch}`, "versions");
   for (const version of (await readdir(versions).catch(() => [])).toSorted((a, b) =>
     b.localeCompare(a),
   )) {
     const binary = join(versions, version, "antigravity");
     if (await exists(binary)) return binary;
   }
+}
+
+/** `agy` on PATH, else the copy a host app installs, which is how Antigravity is on some machines without agy. */
+export async function antigravityBinary(
+  hostAdapters: readonly Pick<Adapter, "paths">[] = adapters,
+  path = process.env.PATH ?? "",
+): Promise<string> {
+  for (const dir of path.split(delimiter)) {
+    if (dir && (await exists(join(dir, "agy")))) return join(dir, "agy");
+  }
+  for (const adapter of hostAdapters) {
+    const root = adapter.paths(homedir()).tools?.["antigravity-acp"];
+    const binary = root && (await installedBinary(root));
+    if (binary) return binary;
+  }
   throw new Error("Antigravity's CLI (agy) is not installed. Install it and sign in with Google.");
 }
 
 const antigravity: Agent = {
-  id: "antigravity",
+  id: "antigravity-cli",
   label: "Antigravity",
   skillsDir: ".agents/skills",
   detect: antigravitySkills,
@@ -175,8 +184,14 @@ const antigravity: Agent = {
   },
 };
 
-export const agents: Record<AgentId, Agent> = { "claude-code": claudeCode, codex, antigravity };
+export const agents: Record<AgentId, Agent> = {
+  "claude-code": claudeCode,
+  codex,
+  "antigravity-cli": antigravity,
+};
 
-export function isAgentId(value: string): value is AgentId {
-  return Object.hasOwn(agents, value);
+/** The agent id for an id or alias (`claude`, `antigravity`), or undefined. */
+export function toAgentId(value: string): AgentId | undefined {
+  const id = normalizeHostId(value);
+  return id && Object.hasOwn(agents, id) ? (id as AgentId) : undefined;
 }
