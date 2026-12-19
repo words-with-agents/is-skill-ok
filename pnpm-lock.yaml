@@ -183,8 +183,8 @@ catalogs:
       specifier: ^1.4.0
       version: 1.9.0
     whohosts:
-      specifier: https://pkg.pr.new/words-with-agents/whohosts@9266107
-      version: https://pkg.pr.new/words-with-agents/whohosts@9266107
+      specifier: ^0.1.2
+      version: 0.1.2
     yaml:
       specifier: ^2.9.1
       version: 2.9.1
@@ -195,7 +195,7 @@ importers:
     dependencies:
       whohosts:
         specifier: 'catalog:'
-        version: https://pkg.pr.new/words-with-agents/whohosts@9266107
+        version: 0.1.2
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
@@ -1595,9 +1595,8 @@ packages:
     resolution: {integrity: sha512-3hu+tD8YzSLGuFYtPRb48vdhKMi0KQV5sn+uWr8+7dMEq/2G/dtLrdDinkLjqq5TIbIBjYJ4Ax/n3YiaW7QM8A==}
     engines: {node: 20 || >=22}
 
-  whohosts@https://pkg.pr.new/words-with-agents/whohosts@9266107:
-    resolution: {integrity: sha512-uIajKF9X9SegJW64+YQcTTB/GFxJjvhtyYk2uXgqYc13cX8kkNiLnGbbc+qkeBCxlxWvQ0qb4lA6hVYSxi1Cgw==, tarball: https://pkg.pr.new/words-with-agents/whohosts@9266107}
-    version: 0.1.0
+  whohosts@0.1.2:
+    resolution: {integrity: sha512-3kP+cJZhCvOxj4L+uYjcRXPxRH30X+7XPzSw3YqBx2wnTidTYrRPS36V1sqKvpNpQ10nAXokHFmsoTWC2rqxaw==}
     engines: {node: '>=22.12.0'}
 
   why-is-node-running@3.2.1:
@@ -2652,7 +2651,7 @@ snapshots:
 
   walk-up-path@4.0.0: {}
 
-  whohosts@https://pkg.pr.new/words-with-agents/whohosts@9266107: {}
+  whohosts@0.1.2: {}
 
   why-is-node-running@3.2.1: {}
 
