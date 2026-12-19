@@ -1,6 +1,6 @@
 {
   "name": "is-skill-ok",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Checks whether Codex, Claude Code and Antigravity load a skill on their own for the prompts in its evals folder.",
   "bugs": "https://github.com/words-with-agents/is-skill-ok/issues",
   "license": "MIT",
