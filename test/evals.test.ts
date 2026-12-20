@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { agents, type Agent } from "../src/agents.ts";
 import { readSkillEvals } from "../src/evals.ts";
-import { runCase } from "../src/run.ts";
+import { runCase, runEvals } from "../src/run.ts";
 
 async function skill(files: Record<string, string>): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "is-skill-ok-test-"));
@@ -130,4 +130,35 @@ test("copies skill references next to evals but leaves out the test cases", asyn
     },
   };
   await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 5000 });
+});
+
+test("keeps each prompt's log when a folder and a YAML case share a filename", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]",
+    "evals/triggers.yaml-skip-1/prompt.md": "goodbye",
+    "evals/triggers.yaml-skip-1/graders/skill.md":
+      "---\ntype: tool_used\ntool: Skill\nmax: 0\n---\n",
+  });
+  const agent: Agent = {
+    ...agents.codex,
+    async launch({ prompt }) {
+      return {
+        command: process.execPath,
+        args: ["-e", "console.log(JSON.stringify(process.argv[1]))", prompt],
+        env: {},
+      };
+    },
+  };
+  const results = await runEvals(await readSkillEvals(dir), {
+    agents: [agent],
+    runs: 1,
+    jobs: 2,
+    timeoutMs: 5000,
+    logDir: join(dir, "evals", "logs"),
+  });
+  expect(results).toHaveLength(2);
+  for (const result of results) {
+    expect(await readFile(result.log!, "utf8")).toBe(JSON.stringify(result.case.prompt) + "\n");
+  }
 });

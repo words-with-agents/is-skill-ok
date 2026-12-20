@@ -209,7 +209,7 @@ Runs inherit your environment in temporary Git projects containing only this ski
 | `--jobs <n>`      | `3`                                 | Parallel (`1`–`3`)                                                                                                         |
 | `--model <model>` | `sonnet` (Claude), CLI default      | Same model, all agents                                                                                                     |
 | `--timeout <s>`   | `240`                               | Seconds to `SIGTERM`                                                                                                       |
-| `--logs <dir>`    | none                                | Overwrites `<dir>/<agent>/<case>.run<n>.jsonl`. Exposes nonblank newline-terminated stdout, including non-JSON. No stderr. |
+| `--logs <dir>`    | none                                | Overwrites `<dir>/<agent>/<index>-<case>.run<n>.jsonl`. Nonblank newline-terminated stdout, including non-JSON. No stderr. |
 | `--json`          | off                                 | JSON (`skill`, `scores`, `results`)                                                                                        |
 | `-h`, `--help`    | —                                   | Usage, exit `0`, no runs                                                                                                   |
 

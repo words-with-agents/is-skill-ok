@@ -27,7 +27,7 @@ export interface RunOptions {
   jobs: number;
   model?: string;
   timeoutMs: number;
-  /** Writes each run's events to `<logDir>/<agent>/<case>.run<n>.jsonl`. */
+  /** Writes each run's events to `<logDir>/<agent>/<index>-<case>.run<n>.jsonl`. */
   logDir?: string;
   onResult?: (result: CaseResult) => void;
 }
@@ -43,8 +43,11 @@ function killGroup(pid: number | undefined): void {
   }
 }
 
-function logName(item: TriggerCase, index: number): string {
-  return `${item.id.replace(/[^\w.-]+/g, "-")}.run${index}.jsonl`;
+function logName(evals: SkillEvals, item: TriggerCase, index: number): string {
+  // Case names can collapse to the same filename, so number them in input order.
+  const position = evals.cases.indexOf(item) + 1;
+  const name = item.id.replace(/[^\w.-]+/g, "-").slice(0, 200);
+  return `${position}-${name}.run${index}.jsonl`;
 }
 
 /** Runs one prompt in a fresh project whose only skill is the one under test. */
@@ -140,7 +143,7 @@ export async function runCase(
     if (options.logDir) {
       const dir = join(options.logDir, agent.id);
       await mkdir(dir, { recursive: true });
-      result.log = join(dir, logName(item, index));
+      result.log = join(dir, logName(evals, item, index));
       await writeFile(result.log, lines.join("\n") + "\n");
     }
     return result;
