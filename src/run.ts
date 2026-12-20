@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Agent, AgentId } from "./agents.ts";
 import type { SkillEvals, TriggerCase } from "./evals.ts";
@@ -45,12 +45,22 @@ function killGroup(pid: number | undefined): void {
 
 function logName(evals: SkillEvals, item: TriggerCase, index: number): string {
   // Case names can collapse to the same filename, so number them in input order.
-  const position = evals.cases.indexOf(item) + 1;
+  let position = evals.cases.indexOf(item);
+  if (position === -1) {
+    position = evals.cases.findIndex(
+      (entry) =>
+        entry.id === item.id && entry.prompt === item.prompt && entry.expected === item.expected,
+    );
+  }
+  if (position === -1) throw new Error("Logging requires a case from the supplied evals.");
   const name = item.id.replace(/[^\w.-]+/g, "-").slice(0, 200);
-  return `${position}-${name}.run${index}.jsonl`;
+  return `${position + 1}-${name}.run${index}.jsonl`;
 }
 
-/** Runs one prompt in a fresh project whose only skill is the one under test. */
+/**
+ * Runs one prompt in a fresh project whose only skill is the one under test.
+ * With logging enabled, the case must match an entry in `evals.cases` so its log has a case number.
+ */
 export async function runCase(
   agent: Agent,
   evals: SkillEvals,
@@ -58,6 +68,7 @@ export async function runCase(
   index: number,
   options: Pick<RunOptions, "model" | "timeoutMs" | "logDir">,
 ): Promise<CaseResult> {
+  const log = options.logDir && join(options.logDir, agent.id, logName(evals, item, index));
   const root = await mkdtemp(join(tmpdir(), "is-skill-ok-"));
   const work = join(root, "work");
   const home = join(root, "home");
@@ -140,11 +151,10 @@ export async function runCase(
           }
         : {}),
     };
-    if (options.logDir) {
-      const dir = join(options.logDir, agent.id);
-      await mkdir(dir, { recursive: true });
-      result.log = join(dir, logName(evals, item, index));
-      await writeFile(result.log, lines.join("\n") + "\n");
+    if (log) {
+      await mkdir(dirname(log), { recursive: true });
+      result.log = log;
+      await writeFile(log, lines.join("\n") + "\n");
     }
     return result;
   } finally {
