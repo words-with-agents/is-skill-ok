@@ -1,8 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
+import { agents, type Agent } from "../src/agents.ts";
 import { readSkillEvals } from "../src/evals.ts";
+import { runCase } from "../src/run.ts";
 
 async function skill(files: Record<string, string>): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "is-skill-ok-test-"));
@@ -85,4 +87,28 @@ test("says how to add cases when evals/ has none", async () => {
 test("needs a SKILL.md", async () => {
   const dir = await skill({ "evals/triggers.yaml": "trigger:\n  - hi\n" });
   await expect(readSkillEvals(dir)).rejects.toThrow("has no SKILL.md");
+});
+
+test("copies skill references next to evals but leaves out the test cases", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]",
+    "evals.md": "Evaluation guide",
+    "evals-extra/reference.md": "Reference",
+  });
+  const evals = await readSkillEvals(dir);
+  const agent: Agent = {
+    ...agents.codex,
+    async launch({ work }) {
+      const copy = join(work, this.skillsDir, evals.skill);
+      expect((await readdir(copy, { recursive: true })).sort()).toEqual([
+        "SKILL.md",
+        "evals-extra",
+        join("evals-extra", "reference.md"),
+        "evals.md",
+      ]);
+      return { command: process.execPath, args: ["-e", 'console.log("{}")'], env: {} };
+    },
+  };
+  await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 5000 });
 });

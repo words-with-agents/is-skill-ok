@@ -63,7 +63,7 @@ export async function runCase(
   try {
     await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
       recursive: true,
-      filter: (source) => !source.startsWith(join(evals.dir, "evals")),
+      filter: (source) => source !== join(evals.dir, "evals"),
     });
     await mkdir(home);
     // Antigravity and Codex look for project files up to the repository root; this keeps them inside the project.
