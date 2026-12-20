@@ -44,7 +44,11 @@ export const antigravitySkills: SkillDetector = (event) => {
   const step = event.step_update;
   if (step.step_type !== "tool" || !isJson(step.tool_info) || !isJson(step.tool_info.parameters))
     return [];
-  return Object.values(step.tool_info.parameters).flatMap((value) =>
-    typeof value === "string" ? skillsInText(value) : [],
-  );
+  return Object.entries(step.tool_info.parameters).flatMap(([key, value]) => {
+    if (typeof value !== "string") return [];
+    if (key !== "Path" && key !== "AbsolutePath") return skillsInText(value);
+    // Spaces separate shell arguments but belong to the filename in a path field.
+    const skill = /(?:^|\/)([\w.-]+)\/SKILL\.md$/.exec(value)?.[1];
+    return skill ? [skill] : [];
+  });
 };
