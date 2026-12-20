@@ -162,19 +162,26 @@ test("keeps each prompt's log when a folder and a YAML case share a filename", a
   }
 });
 
-test("rejects an unknown case before launching the agent when logging", async () => {
+test("logging needs the original case when two entries have identical fields", async () => {
   const dir = await skill({ "SKILL.md": skillFile, "evals/triggers.yaml": "skip: [hello]" });
   const evals = await readSkillEvals(dir);
+  const item = evals.cases[0]!;
+  evals.cases.push({ ...item });
+  let launches = 0;
   const agent: Agent = {
     ...agents.codex,
     async launch() {
-      throw new Error("agent launched");
+      return { command: process.execPath, args: ["-e", `console.log(${++launches})`], env: {} };
     },
   };
-  await expect(
-    runCase(agent, evals, { ...evals.cases[0]!, prompt: "other" }, 1, {
-      logDir: join(dir, "evals", "logs"),
-      timeoutMs: 5000,
-    }),
-  ).rejects.toThrow("Logging requires a case from the supplied evals.");
+  const options = { logDir: join(dir, "evals", "logs"), timeoutMs: 5000 };
+  const first = await runCase(agent, evals, item, 1, options);
+  const second = await runCase(agent, evals, evals.cases[1]!, 1, options);
+  expect(await readFile(first.log!, "utf8")).toBe("1\n");
+  expect(await readFile(second.log!, "utf8")).toBe("2\n");
+  await expect(runCase(agent, evals, { ...item }, 1, options)).rejects.toThrow("original case");
+  await expect(runCase(agent, evals, { ...item, prompt: "other" }, 1, options)).rejects.toThrow(
+    "Logging requires a case from the supplied evals.",
+  );
+  expect(launches).toBe(2);
 });

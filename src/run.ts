@@ -47,10 +47,13 @@ function logName(evals: SkillEvals, item: TriggerCase, index: number): string {
   // Case names can collapse to the same filename, so number them in input order.
   let position = evals.cases.indexOf(item);
   if (position === -1) {
-    position = evals.cases.findIndex(
-      (entry) =>
-        entry.id === item.id && entry.prompt === item.prompt && entry.expected === item.expected,
-    );
+    for (const [i, entry] of evals.cases.entries()) {
+      if (entry.id !== item.id || entry.prompt !== item.prompt || entry.expected !== item.expected)
+        continue;
+      if (position !== -1)
+        throw new Error("Multiple cases match. Pass the original case from evals.cases to log it.");
+      position = i;
+    }
   }
   if (position === -1) throw new Error("Logging requires a case from the supplied evals.");
   const name = item.id.replace(/[^\w.-]+/g, "-").slice(0, 200);
@@ -59,7 +62,7 @@ function logName(evals: SkillEvals, item: TriggerCase, index: number): string {
 
 /**
  * Runs one prompt in a fresh project whose only skill is the one under test.
- * With logging enabled, the case must match an entry in `evals.cases` so its log has a case number.
+ * With logging enabled, pass an original entry from `evals.cases` or a copy that matches exactly one entry.
  */
 export async function runCase(
   agent: Agent,
