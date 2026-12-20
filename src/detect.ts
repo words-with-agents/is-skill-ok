@@ -7,7 +7,7 @@ const isJson = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** `<dir>/<name>/SKILL.md` anywhere in a command or a path: the folder before SKILL.md is the skill. */
-const skillFile = /([\w.-]+)\/SKILL\.md\b/g;
+const skillFile = /([\w.-]+)\/SKILL\.md(?=$|[\s'"`;&|<>()])/g;
 
 function skillsInText(text: string): string[] {
   return [...text.matchAll(skillFile)].flatMap((match) => (match[1] ? [match[1]] : []));

@@ -64,3 +64,25 @@ test("Antigravity: a step that views another skill's SKILL.md names that skill",
   };
   expect(antigravitySkills(event)).toEqual(["other"]);
 });
+
+test("Codex: ignore backups and keep the real skill in a compound command", () => {
+  const event = {
+    type: "item.started",
+    item: {
+      type: "command_execution",
+      command: "cat pit-stop/SKILL.md.bak; cat other/SKILL.md|head",
+    },
+  };
+  expect(codexSkills(event)).toEqual(["other"]);
+});
+
+test("Antigravity: a backup next to SKILL.md does not load the skill", () => {
+  const event = {
+    event: "step_update",
+    step_update: {
+      step_type: "tool",
+      tool_info: { parameters: { AbsolutePath: "/w/.agents/skills/pit-stop/SKILL.md~" } },
+    },
+  };
+  expect(antigravitySkills(event)).toEqual([]);
+});
