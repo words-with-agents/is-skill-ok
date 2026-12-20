@@ -52,6 +52,25 @@ test("reads triggers.yaml and the claude plugin eval cases that grade the Skill 
   });
 });
 
+test("reports a prompt read failure even when triggers.yaml provides other cases", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]",
+    "evals/loads/prompt.md/nested": "",
+  });
+  await expect(readSkillEvals(dir)).rejects.toMatchObject({ code: "EISDIR" });
+});
+
+test("reports a graders file instead of silently skipping the case", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]",
+    "evals/loads/prompt.md": "Use the skill",
+    "evals/loads/graders": "",
+  });
+  await expect(readSkillEvals(dir)).rejects.toMatchObject({ code: "ENOTDIR" });
+});
+
 test("takes the skill's name from the folder when SKILL.md has none", async () => {
   const dir = await skill({
     "SKILL.md": "# No frontmatter\n",
