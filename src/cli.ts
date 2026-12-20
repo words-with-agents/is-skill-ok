@@ -17,7 +17,7 @@ Options:
   --jobs <n>        Agent processes at once, 1 to 3 (default: 3)
   --model <model>   Model for every agent run (default: sonnet for Claude Code, the CLI's own for the others)
   --timeout <s>     Stop a run that has not loaded the skill after this many seconds (default: 240)
-  --logs <dir>      Keep each run's JSON events in <dir>/<agent>/<case>.run<n>.jsonl
+  --logs <dir>      Keep each run's JSON events in <dir>/<agent>/<index>-<case>.run<n>.jsonl
   --json            Print the results as JSON
   -h, --help        Show this help`;
 
