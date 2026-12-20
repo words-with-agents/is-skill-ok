@@ -37,11 +37,13 @@ function prompts(value: unknown, file: string, key: string): string[] {
   return value;
 }
 
+function ignoreMissing(error: NodeJS.ErrnoException): undefined {
+  if (error.code === "ENOENT") return undefined;
+  throw error;
+}
+
 async function readTriggersFile(file: string): Promise<TriggerCase[]> {
-  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  });
+  const text = await readFile(file, "utf8").catch(ignoreMissing);
   if (text === undefined) return [];
   const data: unknown = parse(text);
   if (!isRecord(data)) throw new Error(`${file}: expected \`trigger:\` and \`skip:\` lists.`);
@@ -65,7 +67,7 @@ async function readTriggersFile(file: string): Promise<TriggerCase[]> {
  */
 async function caseExpectation(graders: string): Promise<TriggerCase["expected"] | undefined> {
   // A case without a graders folder has no Skill grader.
-  const files = await readdir(graders).catch(() => []);
+  const files = (await readdir(graders).catch(ignoreMissing)) ?? [];
   for (const file of files.filter((name) => name.endsWith(".md")).toSorted()) {
     const { data } = splitFrontmatter(await readFile(join(graders, file), "utf8"));
     if (data.type !== "tool_used" || data.tool !== "Skill") continue;
@@ -76,14 +78,14 @@ async function caseExpectation(graders: string): Promise<TriggerCase["expected"]
 
 async function readPluginEvalCases(evals: string): Promise<TriggerCase[]> {
   // Without an evals folder there are no cases, which readSkillEvals reports.
-  const entries = await readdir(evals, { withFileTypes: true }).catch(() => []);
+  const entries = (await readdir(evals, { withFileTypes: true }).catch(ignoreMissing)) ?? [];
   const cases: TriggerCase[] = [];
   for (const entry of entries
     .filter((item) => item.isDirectory())
     .toSorted((a, b) => a.name.localeCompare(b.name))) {
     // A folder without prompt.md, such as results/ or mocks/, is not a case.
     const prompt = await readFile(join(evals, entry.name, "prompt.md"), "utf8").catch(
-      () => undefined,
+      ignoreMissing,
     );
     if (prompt === undefined) continue;
     const expected = await caseExpectation(join(evals, entry.name, "graders"));
@@ -96,9 +98,8 @@ async function readPluginEvalCases(evals: string): Promise<TriggerCase[]> {
 /** Reads the skill's name and the trigger cases in its `evals/` folder. */
 export async function readSkillEvals(dir: string): Promise<SkillEvals> {
   const skillFile = join(dir, "SKILL.md");
-  const text = await readFile(skillFile, "utf8").catch(() => {
-    throw new Error(`${dir} has no SKILL.md.`);
-  });
+  const text = await readFile(skillFile, "utf8").catch(ignoreMissing);
+  if (text === undefined) throw new Error(`${dir} has no SKILL.md.`);
   const name = splitFrontmatter(text).data.name;
   const skill = typeof name === "string" && name.trim() ? name.trim() : basename(dir);
   const evals = join(dir, "evals");
