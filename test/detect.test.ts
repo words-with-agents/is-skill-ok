@@ -53,14 +53,29 @@ test("Codex: a command that reads another file of the skill folder is not a load
   expect(codexSkills(event)).toEqual([]);
 });
 
-test("Antigravity: a step that views another skill's SKILL.md names that skill", () => {
+test("Codex: ignore backups and keep the real skill in a compound command", () => {
   const event = {
-    event: "step_update",
-    step_update: {
-      step_type: "tool",
-      tool_name: "view_file",
-      tool_info: { parameters: { AbsolutePath: "/w/.agents/skills/other/SKILL.md" } },
+    type: "item.started",
+    item: {
+      type: "command_execution",
+      command: "cat pit-stop/SKILL.md.bak; cat other/SKILL.md|head",
     },
   };
-  expect(antigravitySkills(event)).toEqual(["other"]);
+  expect(codexSkills(event)).toEqual(["other"]);
+});
+
+test.each(["AbsolutePath", "Path"])("Antigravity: %s names the exact skill file", (key) => {
+  function read(file: string) {
+    return antigravitySkills({
+      event: "step_update",
+      step_update: {
+        step_type: "tool",
+        tool_info: { parameters: { [key]: `/w/.agents/skills/pit-stop/${file}` } },
+      },
+    });
+  }
+
+  expect(read("SKILL.md")).toEqual(["pit-stop"]);
+  expect(read("SKILL.md~")).toEqual([]);
+  expect(read("SKILL.md (copy)")).toEqual([]);
 });
