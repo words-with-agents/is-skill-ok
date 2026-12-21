@@ -14,7 +14,7 @@ export interface CaseResult {
   loaded: string[];
   hit: boolean;
   pass: boolean;
-  /** Set when the agent failed before it produced an event, so the result says nothing about the skill. */
+  /** Set when the agent timed out or failed before it produced an event, so the result says nothing about the skill. */
   error?: string;
   /** The run's JSON events, when a log folder was given. */
   log?: string;
@@ -91,7 +91,7 @@ export async function runCase(
       home,
       model: options.model ?? agent.defaultModel,
     });
-    const exit = await new Promise<{ code: number | null; stderr: string; killed: boolean }>(
+    const exit = await new Promise<{ code: number | null; stderr: string; timedOut: boolean }>(
       (resolve, reject) => {
         const child = spawn(launch.command, launch.args, {
           cwd: work,
@@ -103,28 +103,33 @@ export async function runCase(
         let buffer = "";
         let stderr = "";
         let killed = false;
+        let timedOut = false;
         const stop = () => {
           killed = true;
           killGroup(child.pid);
         };
-        const timer = setTimeout(stop, options.timeoutMs);
+        const consume = (line: string) => {
+          if (!line.trim()) return;
+          lines.push(line);
+          let event: unknown;
+          try {
+            event = JSON.parse(line);
+          } catch {
+            // A CLI may print a plain-text line between events; it is kept in the log but holds no tool call.
+            return;
+          }
+          for (const skill of agent.detect(event)) loaded.add(skill);
+          if (loaded.has(evals.skill) && !killed) stop();
+        };
+        const timer = setTimeout(() => {
+          timedOut = true;
+          stop();
+        }, options.timeoutMs);
         child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
           buffer += chunk;
           const complete = buffer.split("\n");
           buffer = complete.pop() ?? "";
-          for (const line of complete) {
-            if (!line.trim()) continue;
-            lines.push(line);
-            let event: unknown;
-            try {
-              event = JSON.parse(line);
-            } catch {
-              // A CLI may print a plain-text line between events; it is kept in the log but holds no tool call.
-              continue;
-            }
-            for (const skill of agent.detect(event)) loaded.add(skill);
-            if (loaded.has(evals.skill) && !killed) stop();
-          }
+          for (const line of complete) consume(line);
         });
         child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
           stderr = (stderr + chunk).slice(-4000);
@@ -132,13 +137,14 @@ export async function runCase(
         child.on("error", reject);
         child.on("close", (code) => {
           clearTimeout(timer);
+          if (buffer) consume(buffer);
           killGroup(child.pid);
-          resolve({ code, stderr, killed });
+          resolve({ code, stderr, timedOut });
         });
       },
     );
     const hit = loaded.has(evals.skill);
-    const failed = !hit && !lines.length;
+    const failed = !hit && (exit.timedOut || !lines.length);
     const result: CaseResult = {
       agent: agent.id,
       case: item,
@@ -148,9 +154,10 @@ export async function runCase(
       pass: !failed && hit === (item.expected === "trigger"),
       ...(failed
         ? {
-            error:
-              exit.stderr.trim().split("\n").slice(-3).join("\n") ||
-              `${agent.label} exited with code ${exit.code} and no output.`,
+            error: exit.timedOut
+              ? `${agent.label} timed out after ${options.timeoutMs / 1000}s.`
+              : exit.stderr.trim().split("\n").slice(-3).join("\n") ||
+                `${agent.label} exited with code ${exit.code} and no output.`,
           }
         : {}),
     };

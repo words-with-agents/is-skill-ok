@@ -185,3 +185,53 @@ test("logging needs the original case when two entries have identical fields", a
   );
   expect(launches).toBe(2);
 });
+
+test("detects and logs a final stdout event without a trailing newline", async () => {
+  const dir = await skill({ "SKILL.md": skillFile, "evals/triggers.yaml": "trigger: [tune]\n" });
+  const evals = await readSkillEvals(dir);
+  const event = JSON.stringify({
+    type: "item.started",
+    item: { type: "command_execution", command: "cat .agents/skills/pit-stop/SKILL.md" },
+  });
+  const agent: Agent = {
+    ...agents.codex,
+    async launch() {
+      return {
+        command: process.execPath,
+        args: ["-e", "process.stdout.write(process.argv[1])", event],
+        env: {},
+      };
+    },
+  };
+  const result = await runCase(agent, evals, evals.cases[0]!, 1, {
+    timeoutMs: 5000,
+    logDir: join(dir, "evals", "logs"),
+  });
+  expect(result.hit).toBe(true);
+  expect(result.pass).toBe(true);
+  expect(result.loaded).toEqual(["pit-stop"]);
+  expect(result.error).toBeUndefined();
+  expect(await readFile(result.log!, "utf8")).toBe(`${event}\n`);
+});
+
+test("reports a timed-out skip run as an error even after startup events", async () => {
+  const dir = await skill({ "SKILL.md": skillFile, "evals/triggers.yaml": "skip: [hello]\n" });
+  const evals = await readSkillEvals(dir);
+  const agent: Agent = {
+    ...agents.codex,
+    async launch() {
+      return {
+        command: process.execPath,
+        args: [
+          "-e",
+          'console.log(JSON.stringify({ type: "thread.started" })); setInterval(() => {}, 1000)',
+        ],
+        env: {},
+      };
+    },
+  };
+  const result = await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 50 });
+  expect(result.hit).toBe(false);
+  expect(result.pass).toBe(false);
+  expect(result.error).toMatch(/timed out/i);
+});
