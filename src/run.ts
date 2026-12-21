@@ -76,6 +76,7 @@ export async function runCase(
   const work = join(root, "work");
   const home = join(root, "home");
   const lines: string[] = [];
+  let sawEvent = false;
   const loaded = new Set<string>();
   try {
     await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
@@ -114,6 +115,7 @@ export async function runCase(
           let event: unknown;
           try {
             event = JSON.parse(line);
+            sawEvent = true;
           } catch {
             // A CLI may print a plain-text line between events; it is kept in the log but holds no tool call.
             return;
@@ -144,7 +146,7 @@ export async function runCase(
       },
     );
     const hit = loaded.has(evals.skill);
-    const failed = !hit && (exit.timedOut || !lines.length);
+    const failed = !hit && (exit.timedOut || !sawEvent);
     const result: CaseResult = {
       agent: agent.id,
       case: item,
@@ -157,7 +159,7 @@ export async function runCase(
             error: exit.timedOut
               ? `${agent.label} timed out after ${options.timeoutMs / 1000}s.`
               : exit.stderr.trim().split("\n").slice(-3).join("\n") ||
-                `${agent.label} exited with code ${exit.code} and no output.`,
+                `${agent.label} exited with code ${exit.code} and no JSON events.`,
           }
         : {}),
     };

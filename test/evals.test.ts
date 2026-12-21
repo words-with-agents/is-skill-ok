@@ -230,8 +230,34 @@ test("reports a timed-out skip run as an error even after startup events", async
       };
     },
   };
-  const result = await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 50 });
+  const result = await runCase(agent, evals, evals.cases[0]!, 1, {
+    timeoutMs: 1000,
+    logDir: join(dir, "evals", "logs"),
+  });
   expect(result.hit).toBe(false);
   expect(result.pass).toBe(false);
+  expect(await readFile(result.log!, "utf8")).toBe('{"type":"thread.started"}\n');
   expect(result.error).toMatch(/timed out/i);
+});
+
+test("logs an unterminated diagnostic without counting it as a successful skip", async () => {
+  const dir = await skill({ "SKILL.md": skillFile, "evals/triggers.yaml": "skip: [hello]\n" });
+  const evals = await readSkillEvals(dir);
+  const agent: Agent = {
+    ...agents.codex,
+    async launch() {
+      return {
+        command: process.execPath,
+        args: ["-e", 'process.stdout.write("login required"); process.exitCode = 1'],
+        env: {},
+      };
+    },
+  };
+  const result = await runCase(agent, evals, evals.cases[0]!, 1, {
+    timeoutMs: 5000,
+    logDir: join(dir, "evals", "logs"),
+  });
+  expect(result.pass).toBe(false);
+  expect(result.error).toMatch(/no JSON events/i);
+  expect(await readFile(result.log!, "utf8")).toBe("login required\n");
 });
