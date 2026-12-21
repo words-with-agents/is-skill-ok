@@ -21,20 +21,6 @@ Options:
   --json            Print the results as JSON
   -h, --help        Show this help`;
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    agents: { type: "string", default: Object.keys(agents).join(",") },
-    runs: { type: "string", default: "1" },
-    jobs: { type: "string", default: "3" },
-    model: { type: "string" },
-    timeout: { type: "string", default: "240" },
-    logs: { type: "string" },
-    json: { type: "boolean", default: false },
-    help: { type: "boolean", short: "h", default: false },
-  },
-});
-
 function count(name: string, value: string, max = Infinity): number {
   const number = Number(value);
   if (!Number.isInteger(number) || number < 1 || number > max)
@@ -53,11 +39,26 @@ function line(result: CaseResult): string {
 }
 
 async function main(): Promise<number> {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      agents: { type: "string", default: Object.keys(agents).join(",") },
+      runs: { type: "string", default: "1" },
+      jobs: { type: "string", default: "3" },
+      model: { type: "string" },
+      timeout: { type: "string", default: "240" },
+      logs: { type: "string" },
+      json: { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  });
   const [dir] = positionals;
   if (values.help || !dir) {
     console.log(help);
     return values.help ? 0 : 1;
   }
+  if (positionals.length > 1)
+    throw new Error(`Expected one skill directory. Unexpected argument: ${positionals[1]}.`);
   const names = values.agents.split(",").map((id) => id.trim());
   const ids = names.flatMap((name) => toAgentId(name) ?? []);
   if (ids.length < names.length)
