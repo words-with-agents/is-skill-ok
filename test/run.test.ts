@@ -20,7 +20,9 @@ async function exists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
-  } catch {
+  } catch (error) {
+    // Cleanup should leave the path missing. Other access failures are unexpected.
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     return false;
   }
 }
@@ -105,6 +107,7 @@ test("runCase stops early on target skill hit across chunked stdout and distingu
     type: "item.started",
     item: { type: "command_execution", command: "cat .agents/skills/pit-stop/SKILL.md" },
   });
+  const otherEvent = hitEvent.replace("pit-stop", "other-skill");
   const half = Math.floor(hitEvent.length / 2);
 
   const hangingOnHit: Agent = {
@@ -115,12 +118,14 @@ test("runCase stops early on target skill hit across chunked stdout and distingu
         args: [
           "-e",
           [
+            "console.log(process.argv[3]);",
             "process.stdout.write(process.argv[1]);",
             "setTimeout(() => process.stdout.write(process.argv[2] + '\\n'), 15);",
             "setInterval(() => {}, 1000);",
           ].join(" "),
           hitEvent.slice(0, half),
           hitEvent.slice(half),
+          otherEvent,
         ],
         env: {},
       };
@@ -131,7 +136,7 @@ test("runCase stops early on target skill hit across chunked stdout and distingu
   expect(triggerHit).toMatchObject({
     hit: true,
     pass: true,
-    loaded: ["pit-stop"],
+    loaded: ["other-skill", "pit-stop"],
   });
   expect(triggerHit.error).toBeUndefined();
 
@@ -139,7 +144,7 @@ test("runCase stops early on target skill hit across chunked stdout and distingu
   expect(skipHit).toMatchObject({
     hit: true,
     pass: false,
-    loaded: ["pit-stop"],
+    loaded: ["other-skill", "pit-stop"],
   });
   expect(skipHit.error).toBeUndefined();
 
@@ -148,10 +153,7 @@ test("runCase stops early on target skill hit across chunked stdout and distingu
     async launch() {
       return {
         command: process.execPath,
-        args: [
-          "-e",
-          `console.log(JSON.stringify({ type: "item.started", item: { type: "command_execution", command: "cat .agents/skills/other-skill/SKILL.md" } }))`,
-        ],
+        args: ["-e", "console.log(process.argv[1]);", otherEvent],
         env: {},
       };
     },
@@ -201,6 +203,7 @@ test("runEvals enforces jobs concurrency, isolates per-case errors, and streams 
 
   let active = 0;
   let maxActive = 0;
+  const bothStarted = Promise.withResolvers<void>();
 
   function makeAgent(id: "codex" | "claude-code"): Agent {
     return {
@@ -208,19 +211,16 @@ test("runEvals enforces jobs concurrency, isolates per-case errors, and streams 
       async launch({ prompt }) {
         active += 1;
         maxActive = Math.max(maxActive, active);
-        try {
-          await new Promise((resolve) => setTimeout(resolve, 40));
-          if (id === "claude-code" && prompt === "tune") {
-            throw new Error("simulated launch failure");
-          }
-          return {
-            command: process.execPath,
-            args: ["-e", 'console.log(JSON.stringify({ type: "thread.started" }))'],
-            env: {},
-          };
-        } finally {
-          active -= 1;
+        if (active === 2) bothStarted.resolve();
+        await bothStarted.promise;
+        if (id === "claude-code" && prompt === "tune") {
+          throw new Error("simulated launch failure");
         }
+        return {
+          command: process.execPath,
+          args: ["-e", 'console.log(JSON.stringify({ type: "thread.started" }))'],
+          env: {},
+        };
       },
     };
   }
@@ -231,7 +231,10 @@ test("runEvals enforces jobs concurrency, isolates per-case errors, and streams 
     runs: 2,
     jobs: 2,
     timeoutMs: 5000,
-    onResult: (result) => streamed.push(result),
+    onResult: (result) => {
+      active -= 1;
+      streamed.push(result);
+    },
   });
 
   expect(maxActive).toBe(2);
