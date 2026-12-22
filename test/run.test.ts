@@ -1,0 +1,309 @@
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { agents, type Agent } from "../src/agents.ts";
+import { readSkillEvals } from "../src/evals.ts";
+import { type CaseResult, runCase, runEvals, score } from "../src/run.ts";
+
+async function skill(files: Record<string, string>): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "is-skill-ok-run-test-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), content);
+  }
+  return dir;
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const skillFile =
+  "---\nname: pit-stop\ndescription: Use when the user wants to tune their agents.\n---\n\n# Pit stop\n";
+
+test("runCase initializes git, forwards default or override model, and removes its temp root", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]\n",
+  });
+  const evals = await readSkillEvals(dir);
+  const seen: Array<{
+    root: string;
+    hasGit: boolean;
+    hasHome: boolean;
+    model: string | undefined;
+  }> = [];
+
+  const agent: Agent = {
+    ...agents.codex,
+    defaultModel: "default-test-model",
+    async launch({ work, home, model }) {
+      seen.push({
+        root: dirname(work),
+        hasGit: await exists(join(work, ".git")),
+        hasHome: await exists(home),
+        model,
+      });
+      return {
+        command: process.execPath,
+        args: ["-e", 'console.log(JSON.stringify({ type: "thread.started" }))'],
+        env: {},
+      };
+    },
+  };
+
+  const first = await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 5000 });
+  const second = await runCase(agent, evals, evals.cases[0]!, 2, {
+    timeoutMs: 5000,
+    model: "override-model",
+  });
+
+  expect(first.pass).toBe(true);
+  expect(second.pass).toBe(true);
+  expect(seen).toHaveLength(2);
+  expect(seen[0]).toMatchObject({
+    hasGit: true,
+    hasHome: true,
+    model: "default-test-model",
+  });
+  expect(seen[1]?.model).toBe("override-model");
+  expect(await exists(seen[0]!.root)).toBe(false);
+  expect(await exists(seen[1]!.root)).toBe(false);
+
+  let failedRoot = "";
+  const broken: Agent = {
+    ...agents.codex,
+    async launch({ work }) {
+      failedRoot = dirname(work);
+      throw new Error("launch failed");
+    },
+  };
+  await expect(runCase(broken, evals, evals.cases[0]!, 1, { timeoutMs: 5000 })).rejects.toThrow(
+    "launch failed",
+  );
+  expect(failedRoot).not.toBe("");
+  expect(await exists(failedRoot)).toBe(false);
+});
+
+test("runCase stops early on target skill hit across chunked stdout and distinguishes other skills", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "trigger: [tune]\nskip: [hello]\n",
+  });
+  const evals = await readSkillEvals(dir);
+  const triggerCase = evals.cases[0]!;
+  const skipCase = evals.cases[1]!;
+
+  const hitEvent = JSON.stringify({
+    type: "item.started",
+    item: { type: "command_execution", command: "cat .agents/skills/pit-stop/SKILL.md" },
+  });
+  const half = Math.floor(hitEvent.length / 2);
+
+  const hangingOnHit: Agent = {
+    ...agents.codex,
+    async launch() {
+      return {
+        command: process.execPath,
+        args: [
+          "-e",
+          [
+            "process.stdout.write(process.argv[1]);",
+            "setTimeout(() => process.stdout.write(process.argv[2] + '\\n'), 15);",
+            "setInterval(() => {}, 1000);",
+          ].join(" "),
+          hitEvent.slice(0, half),
+          hitEvent.slice(half),
+        ],
+        env: {},
+      };
+    },
+  };
+
+  const triggerHit = await runCase(hangingOnHit, evals, triggerCase, 1, { timeoutMs: 10_000 });
+  expect(triggerHit).toMatchObject({
+    hit: true,
+    pass: true,
+    loaded: ["pit-stop"],
+  });
+  expect(triggerHit.error).toBeUndefined();
+
+  const skipHit = await runCase(hangingOnHit, evals, skipCase, 1, { timeoutMs: 10_000 });
+  expect(skipHit).toMatchObject({
+    hit: true,
+    pass: false,
+    loaded: ["pit-stop"],
+  });
+  expect(skipHit.error).toBeUndefined();
+
+  const otherSkill: Agent = {
+    ...agents.codex,
+    async launch() {
+      return {
+        command: process.execPath,
+        args: [
+          "-e",
+          `console.log(JSON.stringify({ type: "item.started", item: { type: "command_execution", command: "cat .agents/skills/other-skill/SKILL.md" } }))`,
+        ],
+        env: {},
+      };
+    },
+  };
+
+  const triggerMiss = await runCase(otherSkill, evals, triggerCase, 1, { timeoutMs: 5000 });
+  expect(triggerMiss).toMatchObject({ hit: false, pass: false, loaded: ["other-skill"] });
+  expect(triggerMiss.error).toBeUndefined();
+
+  const skipMiss = await runCase(otherSkill, evals, skipCase, 1, { timeoutMs: 5000 });
+  expect(skipMiss).toMatchObject({ hit: false, pass: true, loaded: ["other-skill"] });
+  expect(skipMiss.error).toBeUndefined();
+});
+
+test("runCase surfaces the last three stderr lines when a run exits without JSON events", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]\n",
+  });
+  const evals = await readSkillEvals(dir);
+  const agent: Agent = {
+    ...agents.codex,
+    async launch() {
+      return {
+        command: process.execPath,
+        args: [
+          "-e",
+          'process.stderr.write("line 1\\nline 2\\nline 3\\nline 4\\nline 5\\n"); process.exitCode = 2;',
+        ],
+        env: {},
+      };
+    },
+  };
+
+  const result = await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 5000 });
+  expect(result.hit).toBe(false);
+  expect(result.pass).toBe(false);
+  expect(result.error).toBe("line 3\nline 4\nline 5");
+});
+
+test("runEvals enforces jobs concurrency, isolates per-case errors, and streams onResult", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "trigger: [tune]\nskip: [hello]\n",
+  });
+  const evals = await readSkillEvals(dir);
+
+  let active = 0;
+  let maxActive = 0;
+
+  function makeAgent(id: "codex" | "claude-code"): Agent {
+    return {
+      ...agents[id],
+      async launch({ prompt }) {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          if (id === "claude-code" && prompt === "tune") {
+            throw new Error("simulated launch failure");
+          }
+          return {
+            command: process.execPath,
+            args: ["-e", 'console.log(JSON.stringify({ type: "thread.started" }))'],
+            env: {},
+          };
+        } finally {
+          active -= 1;
+        }
+      },
+    };
+  }
+
+  const streamed: CaseResult[] = [];
+  const results = await runEvals(evals, {
+    agents: [makeAgent("codex"), makeAgent("claude-code")],
+    runs: 2,
+    jobs: 2,
+    timeoutMs: 5000,
+    onResult: (result) => streamed.push(result),
+  });
+
+  expect(maxActive).toBe(2);
+  expect(results).toHaveLength(8);
+  expect(streamed).toEqual(results);
+
+  const failures = results.filter((result) => result.error === "simulated launch failure");
+  expect(failures).toHaveLength(2);
+  expect(failures.map((result) => result.run).sort((a, b) => a - b)).toEqual([1, 2]);
+  expect(
+    failures.every((result) => !result.hit && !result.pass && result.loaded.length === 0),
+  ).toBe(true);
+
+  const codexSkips = results.filter(
+    (result) => result.agent === "codex" && result.case.expected === "skip",
+  );
+  expect(codexSkips).toHaveLength(2);
+  expect(codexSkips.every((result) => result.pass && !result.error)).toBe(true);
+});
+
+test("score tallies trigger, skip, and error counts per agent without cross-agent leakage", () => {
+  const triggerCase = { id: "t1", prompt: "tune", expected: "trigger" as const };
+  const skipCase = { id: "s1", prompt: "hello", expected: "skip" as const };
+  const results: CaseResult[] = [
+    { agent: "codex", case: triggerCase, run: 1, loaded: ["pit-stop"], hit: true, pass: true },
+    { agent: "codex", case: triggerCase, run: 2, loaded: [], hit: false, pass: false },
+    { agent: "codex", case: skipCase, run: 1, loaded: [], hit: false, pass: true },
+    { agent: "codex", case: skipCase, run: 2, loaded: ["pit-stop"], hit: true, pass: false },
+    {
+      agent: "codex",
+      case: skipCase,
+      run: 3,
+      loaded: [],
+      hit: false,
+      pass: false,
+      error: "Codex timed out after 10s.",
+    },
+    {
+      agent: "claude-code",
+      case: triggerCase,
+      run: 1,
+      loaded: ["pit-stop"],
+      hit: true,
+      pass: true,
+    },
+    {
+      agent: "claude-code",
+      case: skipCase,
+      run: 1,
+      loaded: [],
+      hit: false,
+      pass: false,
+      error: "login required",
+    },
+  ];
+
+  expect(score(results, "codex")).toEqual({
+    agent: "codex",
+    trigger: { passed: 1, total: 2 },
+    skip: { passed: 1, total: 3 },
+    errors: 1,
+  });
+  expect(score(results, "claude-code")).toEqual({
+    agent: "claude-code",
+    trigger: { passed: 1, total: 1 },
+    skip: { passed: 0, total: 1 },
+    errors: 1,
+  });
+  expect(score(results, "antigravity-cli")).toEqual({
+    agent: "antigravity-cli",
+    trigger: { passed: 0, total: 0 },
+    skip: { passed: 0, total: 0 },
+    errors: 0,
+  });
+});
