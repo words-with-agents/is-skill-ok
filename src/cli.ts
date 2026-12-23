@@ -54,6 +54,7 @@ async function main(): Promise<number> {
   });
   const [dir] = positionals;
   if (values.help || !dir) {
+    if (!values.help && values.json) throw new Error(help);
     console.log(help);
     return values.help ? 0 : 1;
   }
