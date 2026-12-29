@@ -1,24 +1,28 @@
 import { existsSync, globSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { type AgentId, agents } from "./agents.ts";
 
-const roots = [...new Set(Object.values(agents).map((agent) => agent.skillsDir))];
+const roots = [...new Set(["skills", ...Object.values(agents).map((agent) => agent.skillsDir)])];
+
+export const login = "No agent CLI is ready. Install Claude Code and run claude auth login";
 
 export function skillCommand(folder: string, cwd: string, ids: readonly AgentId[]): string {
   const path = relative(cwd, folder).split(sep).join("/") || ".";
   const arg = path.startsWith("-") ? `./${path}` : path;
   const quoted = /^[\w./-]+$/u.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
-  return `npx is-skill-ok ${quoted}${ids.length ? ` --agents ${ids.join(",")}` : ""}`;
+  return `npx is-skill-ok ${quoted} --agents ${ids.length ? ids.join(",") : "claude-code"}`;
 }
 
 function hasSkill(folder: string): boolean {
   return statSync(join(folder, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
-export function discoverSkill(cwd: string, ids: readonly AgentId[]): string {
+export function discoverSkill(cwd: string, ids: readonly AgentId[], home = homedir()) {
   let project = cwd;
   for (let folder = cwd; ; folder = dirname(folder)) {
-    if (hasSkill(folder)) return folder;
+    if (folder === home && folder !== cwd) break;
+    if (hasSkill(folder)) return { folder, project: realpathSync(folder) };
     if (
       roots.some((root) => existsSync(join(folder, root))) ||
       ["package.json", "pnpm-workspace.yaml", ".git"].some((file) => existsSync(join(folder, file)))
@@ -41,12 +45,13 @@ export function discoverSkill(cwd: string, ids: readonly AgentId[]): string {
     })
     .map(dirname)
     .sort();
-  if (skills.length === 1) return skills[0]!;
+  if (skills.length === 1) return { folder: skills[0]!, project: realProject };
   if (skills.length > 1)
     throw new Error(
-      ["Choose a skill to check.", ...skills.map((folder) => skillCommand(folder, cwd, ids))].join(
-        "\n",
-      ),
+      [
+        ids.length ? "Choose a skill to check." : `${login}, then choose a skill to check.`,
+        ...skills.map((folder) => skillCommand(folder, cwd, ids)),
+      ].join("\n"),
     );
   throw new Error(
     "Pass a folder with SKILL.md and trigger evals. Run npx is-skill-ok ./path/to/skill.",
