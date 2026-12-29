@@ -90,3 +90,12 @@ test.runIf(process.platform !== "win32")(
     ).rejects.toThrow("outside the project");
   },
 );
+
+test.runIf(process.platform !== "win32")("recognizes an aliased home boundary", () => {
+  const { home, cwd, skill } = workspace();
+  skill(join(home, ".agents/skills/global"));
+  const alias = join(home, "alias");
+  symlinkSync(home, alias);
+  expect(() => discoverSkill(cwd, [], alias)).toThrow("Pass a folder");
+  expect(() => discoverSkill(alias, [], home)).toThrow("explicit skill folder");
+});

@@ -1,6 +1,6 @@
 import { existsSync, globSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type AgentId, agents } from "./agents.ts";
 
 const roots = [...new Set(["skills", ...Object.values(agents).map((agent) => agent.skillsDir)])];
@@ -19,6 +19,8 @@ function hasSkill(folder: string): boolean {
 }
 
 export function discoverSkill(cwd: string, ids: readonly AgentId[], home = homedir()) {
+  cwd = realpathSync(cwd);
+  home = existsSync(home) ? realpathSync(home) : resolve(home);
   let project = cwd;
   for (let folder = cwd; ; folder = dirname(folder)) {
     if (folder === home) {

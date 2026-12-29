@@ -46,7 +46,8 @@ test("bare invocation asks which workspace skill to check", () => {
 test.runIf(process.platform !== "win32")(
   "bare invocation announces the eval before the first result",
   () => {
-    const cwd = mkdtempSync(join(tmpdir(), "is-skill-ok-"));
+    const home = mkdtempSync(join(tmpdir(), "is-skill-ok-"));
+    const cwd = join(home, "project");
     try {
       const skill = join(cwd, ".agents/skills/sample");
       const bin = join(cwd, "bin");
@@ -64,13 +65,13 @@ test.runIf(process.platform !== "win32")(
       const result = spawnSync(process.execPath, [cli], {
         cwd,
         encoding: "utf8",
-        env: { ...process.env, HOME: cwd, PATH: bin },
+        env: { ...process.env, HOME: home, PATH: bin },
       });
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(result.stdout.split("\n")[0]).toBe("Checking sample with 1 prompt on Claude Code.");
       expect(result.stdout).toContain("Say hello");
     } finally {
-      rmSync(cwd, { force: true, recursive: true });
+      rmSync(home, { force: true, recursive: true });
     }
   },
 );
