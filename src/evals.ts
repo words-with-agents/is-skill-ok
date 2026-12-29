@@ -1,5 +1,5 @@
-import { readdir, readFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { readdir, readFile, realpath } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { parse } from "yaml";
 
 /** One prompt and whether the skill should load for it. */
@@ -42,10 +42,19 @@ function ignoreMissing(error: NodeJS.ErrnoException): undefined {
   throw error;
 }
 
-async function readTriggersFile(file: string): Promise<TriggerCase[]> {
-  const text = await readFile(file, "utf8").catch(ignoreMissing);
+type InputPath = (path: string) => Promise<string>;
+
+async function readTriggersFile(file: string, input: InputPath): Promise<TriggerCase[]> {
+  const text = await input(file)
+    .then((path) => readFile(path, "utf8"))
+    .catch(ignoreMissing);
   if (text === undefined) return [];
-  const data: unknown = parse(text);
+  let data: unknown;
+  try {
+    data = parse(text);
+  } catch (error) {
+    throw new Error(`${file}: invalid YAML.`, { cause: error });
+  }
   if (!isRecord(data)) throw new Error(`${file}: expected \`trigger:\` and \`skip:\` lists.`);
   return [
     ...prompts(data.trigger, file, "trigger").map((prompt, index) => ({
@@ -65,30 +74,39 @@ async function readTriggersFile(file: string): Promise<TriggerCase[]> {
  * The expectation of a `claude plugin eval` case from its `tool_used` grader on `Skill`: `max: 0` means the
  * skill must stay out, otherwise (`min` defaults to 1) it must load. A case without one checks something else.
  */
-async function caseExpectation(graders: string): Promise<TriggerCase["expected"] | undefined> {
+async function caseExpectation(
+  graders: string,
+  input: InputPath,
+): Promise<TriggerCase["expected"] | undefined> {
   // A case without a graders folder has no Skill grader.
-  const files = (await readdir(graders).catch(ignoreMissing)) ?? [];
+  const files =
+    (await input(graders)
+      .then((path) => readdir(path))
+      .catch(ignoreMissing)) ?? [];
   for (const file of files.filter((name) => name.endsWith(".md")).toSorted()) {
-    const { data } = splitFrontmatter(await readFile(join(graders, file), "utf8"));
+    const { data } = splitFrontmatter(await readFile(await input(join(graders, file)), "utf8"));
     if (data.type !== "tool_used" || data.tool !== "Skill") continue;
     return data.max === 0 ? "skip" : "trigger";
   }
   return undefined;
 }
 
-async function readPluginEvalCases(evals: string): Promise<TriggerCase[]> {
+async function readPluginEvalCases(evals: string, input: InputPath): Promise<TriggerCase[]> {
   // Without an evals folder there are no cases, which readSkillEvals reports.
-  const entries = (await readdir(evals, { withFileTypes: true }).catch(ignoreMissing)) ?? [];
+  const entries =
+    (await input(evals)
+      .then((path) => readdir(path, { withFileTypes: true }))
+      .catch(ignoreMissing)) ?? [];
   const cases: TriggerCase[] = [];
   for (const entry of entries
     .filter((item) => item.isDirectory())
     .toSorted((a, b) => a.name.localeCompare(b.name))) {
     // A folder without prompt.md, such as results/ or mocks/, is not a case.
-    const prompt = await readFile(join(evals, entry.name, "prompt.md"), "utf8").catch(
-      ignoreMissing,
-    );
+    const prompt = await input(join(evals, entry.name, "prompt.md"))
+      .then((path) => readFile(path, "utf8"))
+      .catch(ignoreMissing);
     if (prompt === undefined) continue;
-    const expected = await caseExpectation(join(evals, entry.name, "graders"));
+    const expected = await caseExpectation(join(evals, entry.name, "graders"), input);
     if (!expected) continue;
     cases.push({ id: entry.name, prompt: splitFrontmatter(prompt).body.trim(), expected });
   }
@@ -97,15 +115,39 @@ async function readPluginEvalCases(evals: string): Promise<TriggerCase[]> {
 
 /** Reads the skill's name and the trigger cases in its `evals/` folder. */
 export async function readSkillEvals(dir: string): Promise<SkillEvals> {
+  return readProjectEvals(dir);
+}
+
+export class OutsideProjectError extends Error {}
+
+export function checkSkillName(skill: string): void {
+  if (!skill || skill === "." || skill === ".." || basename(skill) !== skill)
+    throw new OutsideProjectError("Expected a single directory name for the skill.");
+}
+
+export async function projectInput(path: string, project: string): Promise<string> {
+  const target = await realpath(path);
+  const rel = relative(project, target);
+  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
+    throw new OutsideProjectError(`${path} points outside the project.`);
+  return target;
+}
+
+export async function readProjectEvals(dir: string, project?: string): Promise<SkillEvals> {
+  // Explicit paths are user-selected. Automatic runs must keep every input inside the project.
+  const input: InputPath = async (path) => (project ? projectInput(path, project) : path);
   const skillFile = join(dir, "SKILL.md");
-  const text = await readFile(skillFile, "utf8").catch(ignoreMissing);
+  const text = await input(skillFile)
+    .then((path) => readFile(path, "utf8"))
+    .catch(ignoreMissing);
   if (text === undefined) throw new Error(`${dir} has no SKILL.md.`);
   const name = splitFrontmatter(text).data.name;
   const skill = typeof name === "string" && name.trim() ? name.trim() : basename(dir);
+  checkSkillName(skill);
   const evals = join(dir, "evals");
   const cases = [
-    ...(await readTriggersFile(join(evals, "triggers.yaml"))),
-    ...(await readPluginEvalCases(evals)),
+    ...(await readTriggersFile(join(evals, "triggers.yaml"), input)),
+    ...(await readPluginEvalCases(evals, input)),
   ];
   if (!cases.length)
     throw new Error(

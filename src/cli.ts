@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { agents, toAgentId } from "./agents.ts";
-import { readSkillEvals } from "./evals.ts";
+import { agents, availableAgents, toAgentId } from "./agents.ts";
+import { discoverSkill, login, skillCommand } from "./discover.ts";
+import { OutsideProjectError, readProjectEvals } from "./evals.ts";
 import { type CaseResult, runEvals, score } from "./run.ts";
 
 const help = `Usage: is-skill-ok <skill-dir> [options]
@@ -10,6 +11,8 @@ const help = `Usage: is-skill-ok <skill-dir> [options]
 Runs every prompt in <skill-dir>/evals through each agent CLI signed in on this machine, in a fresh project
 whose only skill is this one, and reports which should-trigger prompts loaded the skill and which
 should-not prompts stayed out.
+
+With no arguments, finds a skill in the current project and uses available agent CLIs.
 
 Options:
   --agents <list>   Comma-separated: claude-code, codex, antigravity-cli (default: all three)
@@ -52,7 +55,10 @@ async function main(): Promise<number> {
       help: { type: "boolean", short: "h", default: false },
     },
   });
-  const [dir] = positionals;
+  const firstRun = process.argv.length === 2;
+  const available = firstRun ? await availableAgents() : [];
+  const discovered = firstRun ? discoverSkill(process.cwd(), available) : undefined;
+  const dir = discovered?.folder ?? positionals[0];
   if (values.help || !dir) {
     if (!values.help && values.json) throw new Error(help);
     console.log(help);
@@ -61,13 +67,32 @@ async function main(): Promise<number> {
   if (positionals.length > 1)
     throw new Error(`Expected one skill directory. Unexpected argument: ${positionals[1]}.`);
   const names = values.agents.split(",").map((id) => id.trim());
-  const ids = names.flatMap((name) => toAgentId(name) ?? []);
-  if (ids.length < names.length)
+  const requested = names.flatMap((name) => toAgentId(name) ?? []);
+  if (requested.length < names.length)
     throw new Error(
       `Unknown agent ${names.filter((name) => !toAgentId(name)).join(", ")}. Use ${Object.keys(agents).join(", ")}.`,
     );
-  const evals = await readSkillEvals(resolve(dir));
+  const evals = await readProjectEvals(resolve(dir), discovered?.project).catch(
+    (error: unknown) => {
+      if (!firstRun || !(error instanceof Error) || error instanceof OutsideProjectError)
+        throw error;
+      if (!available.length)
+        throw new Error(`${error.message} ${login}, then rerun npx is-skill-ok`, { cause: error });
+      const command = skillCommand(resolve(dir), process.cwd(), available);
+      throw new Error(`${error.message} Fix the file, then run ${command}`, { cause: error });
+    },
+  );
+  const ids = firstRun ? available : requested;
+  if (!ids.length) throw new Error(`${login}, then rerun npx is-skill-ok`);
+  if (firstRun) {
+    const prompts = evals.cases.length;
+    const labels = ids.map((id) => agents[id].label).join(", ");
+    console.log(
+      `Checking ${evals.skill} with ${prompts} prompt${prompts === 1 ? "" : "s"} on ${labels}.`,
+    );
+  }
   const results = await runEvals(evals, {
+    project: discovered?.project,
     agents: ids.map((id) => agents[id]),
     runs: count("runs", values.runs),
     jobs: count("jobs", values.jobs, 3),
