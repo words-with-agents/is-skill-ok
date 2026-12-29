@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
+import { agents } from "../src/agents.ts";
+import { runCase } from "../src/run.ts";
 import { discoverSkill } from "../src/discover.ts";
 import { readProjectEvals } from "../src/evals.ts";
 
@@ -21,6 +23,7 @@ function workspace() {
 test("discovery stops before global skills and finds the README layout", () => {
   const { home, cwd, skill } = workspace();
   skill(join(home, ".claude/skills/global"));
+  expect(() => discoverSkill(home, [], home)).toThrow("explicit skill folder");
   expect(() => discoverSkill(cwd, [], home)).toThrow("Pass a folder");
   const folder = skill(join(cwd, "skills/pit-stop"));
   expect(discoverSkill(cwd, [], home)).toEqual({ folder, project: cwd });
@@ -58,7 +61,32 @@ test("automatic runs keep skill copies under the agent project", async () => {
   const discovered = discoverSkill(cwd, ["codex"], home);
   expect((await readProjectEvals(discovered.folder, discovered.project)).cases).toHaveLength(1);
   writeFileSync(join(folder, "SKILL.md"), "---\nname: ../../other\n---\n");
+  await expect(readProjectEvals(folder)).rejects.toThrow("single directory name");
   await expect(readProjectEvals(discovered.folder, discovered.project)).rejects.toThrow(
     "single directory name",
   );
 });
+
+test.runIf(process.platform !== "win32")(
+  "rejects linked external references before launching",
+  async () => {
+    const { home, cwd, skill } = workspace();
+    const folder = skill(join(cwd, "skills/example"));
+    mkdirSync(join(folder, "references"));
+    writeFileSync(join(home, "private"), "private");
+    symlinkSync(join(home, "private"), join(folder, "references/example"));
+    const item = { id: "test", prompt: "hello", expected: "skip" as const };
+    const agent = {
+      ...agents.codex,
+      launch: async () => {
+        throw new Error("unexpected launch");
+      },
+    };
+    await expect(
+      runCase(agent, { dir: folder, skill: "example", cases: [item] }, item, 1, {
+        project: cwd,
+        timeoutMs: 1000,
+      }),
+    ).rejects.toThrow("outside the project");
+  },
+);

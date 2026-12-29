@@ -1,10 +1,10 @@
 import { execFile, spawn } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Agent, AgentId } from "./agents.ts";
-import type { SkillEvals, TriggerCase } from "./evals.ts";
+import { checkSkillName, projectInput, type SkillEvals, type TriggerCase } from "./evals.ts";
 
 export interface CaseResult {
   agent: AgentId;
@@ -25,6 +25,8 @@ export interface RunOptions {
   runs: number;
   /** Agent processes at once. */
   jobs: number;
+  /** Restrict staged skill files to this canonical project root for automatic runs. */
+  project?: string;
   model?: string;
   timeoutMs: number;
   /** Writes each run's events to `<logDir>/<agent>/<index>-<case>.run<n>.jsonl`. */
@@ -69,8 +71,9 @@ export async function runCase(
   evals: SkillEvals,
   item: TriggerCase,
   index: number,
-  options: Pick<RunOptions, "model" | "timeoutMs" | "logDir">,
+  options: Pick<RunOptions, "model" | "timeoutMs" | "logDir" | "project">,
 ): Promise<CaseResult> {
+  checkSkillName(evals.skill);
   const log = options.logDir && join(options.logDir, agent.id, logName(evals, item, index));
   const root = await mkdtemp(join(tmpdir(), "is-skill-ok-"));
   const work = join(root, "work");
@@ -81,7 +84,17 @@ export async function runCase(
   try {
     await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
       recursive: true,
-      filter: (source) => source !== join(evals.dir, "evals"),
+      dereference: Boolean(options.project),
+      filter: async (source) => {
+        if (source === join(evals.dir, "evals")) return false;
+        if (options.project) {
+          const target = await projectInput(source, options.project);
+          // Following directory links can introduce cycles or stage unrelated project trees.
+          if ((await lstat(source)).isSymbolicLink() && (await stat(target)).isDirectory())
+            throw new Error(`${source}: automatic runs cannot copy linked directories.`);
+        }
+        return true;
+      },
     });
     await mkdir(home);
     // Antigravity and Codex look for project files up to the repository root; this keeps them inside the project.

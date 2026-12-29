@@ -21,7 +21,10 @@ function hasSkill(folder: string): boolean {
 export function discoverSkill(cwd: string, ids: readonly AgentId[], home = homedir()) {
   let project = cwd;
   for (let folder = cwd; ; folder = dirname(folder)) {
-    if (folder === home && folder !== cwd) break;
+    if (folder === home) {
+      if (folder === cwd) throw new Error("Pass an explicit skill folder when running from home.");
+      break;
+    }
     if (hasSkill(folder)) return { folder, project: realpathSync(folder) };
     if (
       roots.some((root) => existsSync(join(folder, root))) ||

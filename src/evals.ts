@@ -120,16 +120,22 @@ export async function readSkillEvals(dir: string): Promise<SkillEvals> {
 
 export class OutsideProjectError extends Error {}
 
+export function checkSkillName(skill: string): void {
+  if (!skill || skill === "." || skill === ".." || basename(skill) !== skill)
+    throw new OutsideProjectError("Expected a single directory name for the skill.");
+}
+
+export async function projectInput(path: string, project: string): Promise<string> {
+  const target = await realpath(path);
+  const rel = relative(project, target);
+  if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
+    throw new OutsideProjectError(`${path} points outside the project.`);
+  return target;
+}
+
 export async function readProjectEvals(dir: string, project?: string): Promise<SkillEvals> {
   // Explicit paths are user-selected. Automatic runs must keep every input inside the project.
-  const input: InputPath = async (path) => {
-    if (!project) return path;
-    const target = await realpath(path);
-    const rel = relative(project, target);
-    if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
-      throw new OutsideProjectError(`${path} points outside the project.`);
-    return target;
-  };
+  const input: InputPath = async (path) => (project ? projectInput(path, project) : path);
   const skillFile = join(dir, "SKILL.md");
   const text = await input(skillFile)
     .then((path) => readFile(path, "utf8"))
@@ -137,9 +143,7 @@ export async function readProjectEvals(dir: string, project?: string): Promise<S
   if (text === undefined) throw new Error(`${dir} has no SKILL.md.`);
   const name = splitFrontmatter(text).data.name;
   const skill = typeof name === "string" && name.trim() ? name.trim() : basename(dir);
-  // runCase uses the name as a directory under the temporary agent project.
-  if (project && (skill === "." || skill === ".." || basename(skill) !== skill))
-    throw new OutsideProjectError(`${skillFile}: expected a single directory name.`);
+  checkSkillName(skill);
   const evals = join(dir, "evals");
   const cases = [
     ...(await readTriggersFile(join(evals, "triggers.yaml"), input)),

@@ -92,6 +92,7 @@ async function main(): Promise<number> {
     );
   }
   const results = await runEvals(evals, {
+    project: discovered?.project,
     agents: ids.map((id) => agents[id]),
     runs: count("runs", values.runs),
     jobs: count("jobs", values.jobs, 3),
