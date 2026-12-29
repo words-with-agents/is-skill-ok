@@ -1,6 +1,7 @@
+import { constants } from "node:fs";
 import { access, copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { type Adapter, adapters } from "whohosts/adapters";
 import { normalizeHostId } from "whohosts";
 import { agentLocations } from "whohosts/paths";
@@ -78,6 +79,9 @@ export function codexModelConfig(config: string): string {
   return kept.join("\n");
 }
 
+const codexHost = () => agentLocations("codex", { home: homedir(), env: process.env }).home;
+const agyToken = () => join(homedir(), ".gemini/antigravity-cli/antigravity-oauth-token");
+
 const codex: Agent = {
   id: "codex",
   label: "Codex",
@@ -86,7 +90,7 @@ const codex: Agent = {
   // A private HOME and CODEX_HOME keep out the user's skills, AGENTS.md, MCP servers and plugins. The login and the
   // model provider come along: auth.json, and the model keys and provider tables of config.toml.
   launch: async ({ prompt, home, model }) => {
-    const host = agentLocations("codex", { home: homedir(), env: process.env }).home;
+    const host = codexHost();
     const codexHome = join(home, ".codex");
     await mkdir(codexHome, { recursive: true });
     await copyFile(join(host, "auth.json"), join(codexHome, "auth.json"));
@@ -122,8 +126,8 @@ const codex: Agent = {
   },
 };
 
-async function exists(path: string): Promise<boolean> {
-  return access(path).then(
+async function exists(path: string, mode: number = constants.F_OK): Promise<boolean> {
+  return access(path, mode).then(
     () => true,
     () => false,
   );
@@ -167,15 +171,14 @@ const antigravity: Agent = {
   launch: async ({ prompt, home, model }) => {
     const cli = join(home, ".gemini/antigravity-cli");
     await mkdir(cli, { recursive: true });
-    await copyFile(
-      join(homedir(), ".gemini/antigravity-cli/antigravity-oauth-token"),
-      join(cli, "antigravity-oauth-token"),
-    ).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      throw new Error(
-        "Antigravity is not signed in: ~/.gemini/antigravity-cli/antigravity-oauth-token is missing. Run agy and sign in with Google.",
-      );
-    });
+    await copyFile(agyToken(), join(cli, "antigravity-oauth-token")).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        throw new Error(
+          "Antigravity is not signed in: ~/.gemini/antigravity-cli/antigravity-oauth-token is missing. Run agy and sign in with Google.",
+        );
+      },
+    );
     return {
       command: await antigravityBinary(),
       args: ["-p", prompt, "--output-format", "stream-json", ...(model ? ["--model", model] : [])],
@@ -194,4 +197,32 @@ export const agents: Record<AgentId, Agent> = {
 export function toAgentId(value: string): AgentId | undefined {
   const id = normalizeHostId(value);
   return id && Object.hasOwn(agents, id) ? (id as AgentId) : undefined;
+}
+
+async function onPath(name: string): Promise<boolean> {
+  const binary = process.platform === "win32" ? `${name}.exe` : name;
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (dir && (await exists(resolve(dir, binary), constants.X_OK))) return true;
+  }
+  return false;
+}
+
+export async function availableAgents(): Promise<AgentId[]> {
+  const [claude, codex, antigravity] = await Promise.all([
+    onPath("claude"),
+    onPath("codex").then((found) => found && exists(join(codexHost(), "auth.json"))),
+    exists(agyToken()).then(
+      (found) =>
+        found &&
+        antigravityBinary().then(
+          () => true,
+          () => false,
+        ),
+    ),
+  ]);
+  const ids: AgentId[] = [];
+  if (claude) ids.push("claude-code");
+  if (codex) ids.push("codex");
+  if (antigravity) ids.push("antigravity-cli");
+  return ids;
 }

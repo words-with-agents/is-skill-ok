@@ -45,7 +45,12 @@ function ignoreMissing(error: NodeJS.ErrnoException): undefined {
 async function readTriggersFile(file: string): Promise<TriggerCase[]> {
   const text = await readFile(file, "utf8").catch(ignoreMissing);
   if (text === undefined) return [];
-  const data: unknown = parse(text);
+  let data: unknown;
+  try {
+    data = parse(text);
+  } catch (error) {
+    throw new Error(`${file}: invalid YAML.`, { cause: error });
+  }
   if (!isRecord(data)) throw new Error(`${file}: expected \`trigger:\` and \`skip:\` lists.`);
   return [
     ...prompts(data.trigger, file, "trigger").map((prompt, index) => ({
