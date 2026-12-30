@@ -1,6 +1,6 @@
 import { existsSync, globSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type AgentId, agents } from "./agents.ts";
 
 const roots = [...new Set(["skills", ...Object.values(agents).map((agent) => agent.skillsDir)])];
@@ -37,20 +37,33 @@ export function discoverSkill(cwd: string, ids: readonly AgentId[], home = homed
     }
     if (folder === dirname(folder)) break;
   }
-  const realProject = realpathSync(project);
-  const skills = globSync(
-    roots.map((root) => `**/${root}/*/SKILL.md`),
-    { cwd: project, exclude: (path) => ["node_modules", ".git"].includes(basename(path)) },
-  )
-    .map((file) => join(project, file))
-    .filter((file) => {
-      if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
-      const target = relative(realProject, realpathSync(file));
-      return !isAbsolute(target) && target !== ".." && !target.startsWith(`..${sep}`);
-    })
-    .map(dirname)
+  const excluded = new Set(["node_modules", ".git"]);
+  function allowed(path: string) {
+    const target = relative(project, path);
+    return (
+      !isAbsolute(target) && !target.split(sep).some((part) => part === ".." || excluded.has(part))
+    );
+  }
+  const folders = new Set<string>();
+  for (const entry of globSync(
+    roots.map((root) => `**/${root}/*`),
+    {
+      cwd: project,
+      withFileTypes: true,
+      exclude: (entry) => excluded.has(entry.name),
+    },
+  )) {
+    const path = join(entry.parentPath, entry.name);
+    if (entry.isDirectory()) folders.add(path);
+    else if (entry.isSymbolicLink() && existsSync(path)) {
+      const folder = realpathSync(path);
+      if (allowed(folder)) folders.add(folder);
+    }
+  }
+  const skills = [...folders]
+    .filter((folder) => hasSkill(folder) && allowed(realpathSync(join(folder, "SKILL.md"))))
     .sort();
-  if (skills.length === 1) return { folder: skills[0]!, project: realProject };
+  if (skills.length === 1) return { folder: skills[0]!, project };
   if (skills.length > 1)
     throw new Error(
       [

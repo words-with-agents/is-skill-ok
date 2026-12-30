@@ -99,3 +99,28 @@ test.runIf(process.platform !== "win32")("recognizes an aliased home boundary", 
   expect(() => discoverSkill(cwd, [], alias)).toThrow("Pass a folder");
   expect(() => discoverSkill(alias, [], home)).toThrow("explicit skill folder");
 });
+
+test.runIf(process.platform !== "win32")("discovers a linked project skill only once", () => {
+  const { home, cwd, skill } = workspace();
+  const folder = skill(join(cwd, "library/example"));
+  const root = join(cwd, "skills");
+  mkdirSync(root);
+  symlinkSync(folder, join(root, "first"));
+  symlinkSync(folder, join(root, "second"));
+  symlinkSync(skill(join(home, "outside")), join(root, "outside"));
+  symlinkSync(skill(join(cwd, "node_modules/vendor")), join(root, "vendor"));
+  symlinkSync("missing", join(root, "broken"));
+  symlinkSync("loop", join(root, "loop"));
+  expect(discoverSkill(cwd, ["codex"], home)).toEqual({ folder, project: cwd });
+});
+
+test.runIf(process.platform !== "win32")("keeps separate eval folders sharing a skill file", () => {
+  const { home, cwd, skill } = workspace();
+  const folder = skill(join(cwd, "skills/first"));
+  const other = join(cwd, "skills/second");
+  mkdirSync(other);
+  symlinkSync(join(folder, "SKILL.md"), join(other, "SKILL.md"));
+  expect(() => discoverSkill(cwd, ["codex"], home)).toThrow(
+    /skills\/first --agents codex\nnpx is-skill-ok skills\/second --agents codex/,
+  );
+});
