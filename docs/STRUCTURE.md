@@ -2,11 +2,11 @@
 
 A skill author needs to inspect the exact cases before spending quota. During the first week they choose agents and decide how much confidence to put in the reported score.
 
-Site total: at most 371 words of prose and tables
+Site total: at most 379 words of prose and tables
 
 | Page        | Kind  | Title       | Budget | Table words | Holds                                                                                               |
 | ----------- | ----- | ----------- | -----: | ----------: | --------------------------------------------------------------------------------------------------- |
-| `README.md` | entry | is-skill-ok |    244 |         127 | Use “Preview the cases” as the first working example. Follow it with the tasks and reference below. |
+| `README.md` | entry | is-skill-ok |    244 |         135 | Use “Preview the cases” as the first working example. Follow it with the tasks and reference below. |
 
 ## Sections in reading order
 

@@ -41,6 +41,11 @@ const run = promisify(execFile);
 /** Long enough for a short drop to recover inside the run. */
 const offlineMs = 30_000;
 
+/** Linux keeps this folder in memory. Elsewhere, or where it is not writable, the disk has to do. */
+async function scratchFolder(): Promise<string> {
+  return mkdtemp("/dev/shm/is-skill-ok-").catch(() => mkdtemp(join(tmpdir(), "is-skill-ok-")));
+}
+
 function killGroup(pid: number | undefined): void {
   if (pid === undefined) return;
   try {
@@ -85,10 +90,12 @@ export async function runCase(
   const root = await mkdtemp(join(tmpdir(), "is-skill-ok-"));
   const work = join(root, "work");
   const home = join(root, "home");
+  let scratch: string | undefined;
   const lines: string[] = [];
   let sawEvent = false;
   const loaded = new Set<string>();
   try {
+    scratch = await scratchFolder();
     await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
       recursive: true,
       dereference: Boolean(options.project),
@@ -111,6 +118,7 @@ export async function runCase(
       prompt: item.prompt,
       work,
       home,
+      scratch,
       model: options.model ?? agent.defaultModel,
     });
     const exit = await new Promise<{
@@ -237,7 +245,12 @@ export async function runCase(
     }
     return result;
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+    const cleanup = { recursive: true, force: true, maxRetries: 3 };
+    try {
+      await rm(root, cleanup);
+    } finally {
+      if (scratch) await rm(scratch, cleanup);
+    }
   }
 }
 
