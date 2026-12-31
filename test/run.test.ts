@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   access,
   mkdir,
@@ -402,6 +403,22 @@ test("runEvals keeps a run whose connection comes back, and later runs recover a
   });
   expect(results.map((result) => result.pass)).toEqual([true, false, false, true]);
   expect(results.map((result) => Boolean(result.error))).toEqual([false, true, false, false]);
+});
+
+test("runEvals reports a prompt that the agent's API refused instead of passing it", async () => {
+  const refused = readFileSync(new URL("fixtures/codex-rejected.jsonl", import.meta.url), "utf8")
+    .split("\n")
+    .filter(Boolean);
+  const results = await runEvals(await skips(2), {
+    agents: [printing([refused, [reply]], false)],
+    runs: 1,
+    jobs: 1,
+    timeoutMs: 20_000,
+  });
+  expect(results.map((result) => [result.pass, result.error])).toEqual([
+    [false, "Codex stopped with an error: You’ve hit your usage limit. Try again later."],
+    [true, undefined],
+  ]);
 });
 
 test("runCase leaves dependencies and git history out of a skill at a repository root", async () => {

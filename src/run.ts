@@ -16,7 +16,7 @@ export interface CaseResult {
   loaded: string[];
   hit: boolean;
   pass: boolean;
-  /** Set when the agent timed out, lost its connection or failed before it produced an event, so the result says nothing about the skill. */
+  /** Set when the agent timed out, lost its connection, got an error from its API or failed before it produced an event, so the result says nothing about the skill. */
   error?: string;
   /** The run's JSON events, when a log folder was given. */
   log?: string;
@@ -118,6 +118,7 @@ export async function runCase(
       stderr: string;
       timedOut: boolean;
       lostConnection: boolean;
+      failure: string | undefined;
     }>((resolve, reject) => {
       const child = spawn(launch.command, launch.args, {
         cwd: work,
@@ -132,6 +133,7 @@ export async function runCase(
       let killed = false;
       let timedOut = false;
       let lostConnection = false;
+      let failure: string | undefined;
       let deadline: ReturnType<typeof setTimeout> | undefined;
       const stop = () => {
         clearTimeout(deadline);
@@ -157,6 +159,7 @@ export async function runCase(
         if (lostConnection || timedOut) return;
         for (const skill of agent.detect(event)) loaded.add(skill);
         if (loaded.has(evals.skill) && !killed) stop();
+        failure ??= agent.failure?.(event);
         track(agent.connection?.(event));
       };
       const track = (connection: ReturnType<ConnectionDetector>) => {
@@ -194,11 +197,12 @@ export async function runCase(
         if (buffer) consume(buffer);
         if (!killed && deadline !== undefined) disconnect();
         killGroup(child.pid);
-        resolve({ code, stderr, timedOut, lostConnection });
+        resolve({ code, stderr, timedOut, lostConnection, failure });
       });
     });
     const hit = loaded.has(evals.skill);
-    const failed = !hit && (exit.timedOut || exit.lostConnection || !sawEvent);
+    const failed =
+      !hit && (exit.timedOut || exit.lostConnection || exit.failure !== undefined || !sawEvent);
     const result: CaseResult = {
       agent: agent.id,
       case: item,
@@ -212,8 +216,10 @@ export async function runCase(
               ? `${agent.label} could not reach its API. Check the connection and its sign-in, then run it again.`
               : exit.timedOut
                 ? `${agent.label} timed out after ${options.timeoutMs / 1000}s.`
-                : exit.stderr.trim().split("\n").slice(-3).join("\n") ||
-                  `${agent.label} exited with code ${exit.code} and no JSON events.`,
+                : exit.failure !== undefined
+                  ? `${agent.label} stopped with an error: ${exit.failure}`
+                  : exit.stderr.trim().split("\n").slice(-3).join("\n") ||
+                    `${agent.label} exited with code ${exit.code} and no JSON events.`,
           }
         : {}),
     };

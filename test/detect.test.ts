@@ -4,8 +4,10 @@ import {
   antigravityConnection,
   antigravitySkills,
   claudeCodeConnection,
+  claudeCodeFailure,
   claudeCodeSkills,
   codexConnection,
+  codexFailure,
   codexSkills,
   type ConnectionDetector,
   type SkillDetector,
@@ -55,6 +57,21 @@ test.each([
   expect(connection(detector, `${agent}-offline`)).toEqual(new Set(["lost"]));
   expect(connection(detector, `${agent}-trigger`)).toEqual(new Set(["ok"]));
   expect(connection(detector, `${agent}-skip`)).toEqual(new Set(["ok"]));
+});
+
+// The rejected logs are real runs against a local server that answers every request with 401 (Claude Code) or 429 (Codex).
+test.each([
+  [
+    "claude-code",
+    claudeCodeFailure,
+    "Failed to authenticate. API Error: 401 OAuth token has expired. Please obtain a new token or refresh your existing token.",
+  ],
+  ["codex", codexFailure, "You’ve hit your usage limit. Try again later."],
+] as const)("%s: reports a prompt that its API refused", (agent, detector, message) => {
+  const failures = (fixture: string) => events(fixture).flatMap((event) => detector(event) ?? []);
+  expect(failures(`${agent}-rejected`)).toEqual([message]);
+  expect(failures(`${agent}-trigger`)).toEqual([]);
+  expect(failures(`${agent}-skip`)).toEqual([]);
 });
 
 test("Antigravity: a login prompt is a lost connection until the stream starts", () => {
