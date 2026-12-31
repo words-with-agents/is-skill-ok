@@ -370,7 +370,7 @@ test("runEvals reports an offline agent and stops its next runs at their first l
   expect(results.map((result) => [result.pass, result.error])).toEqual(
     Array.from({ length: 3 }, () => [
       false,
-      "Codex could not reach its API. Check the connection and its sign-in, then run it again.",
+      "Codex got no answer from its API. Check the connection, its sign-in and its usage limit, then run it again.",
     ]),
   );
 });
@@ -387,7 +387,7 @@ setTimeout(() => {}, 20_000);`;
   const evals = await skips(1);
   const result = await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 15_000 }, offline);
   expect(result.pass).toBe(false);
-  expect(result.error).toContain("could not reach its API");
+  expect(result.error).toContain("got no answer from its API");
 });
 
 test("runEvals keeps a run whose connection comes back, and later runs recover after an outage", async () => {
@@ -419,6 +419,24 @@ test("runEvals reports a prompt that the agent's API refused instead of passing 
     [false, "Codex stopped with an error: You’ve hit your usage limit. Try again later."],
     [true, undefined],
   ]);
+});
+
+test("runEvals stops later runs at their first retry once an agent's retries have all failed", async () => {
+  const refused = '{"type":"system","subtype":"api_retry","error_status":529}';
+  const answer = '{"type":"assistant","message":{"model":"sonnet","content":[]}}';
+  const agent: Agent = {
+    ...printing([[refused, refused], [refused], [answer], [refused, answer]], false),
+    detect: agents["claude-code"].detect,
+    connection: agents["claude-code"].connection,
+  };
+  const results = await runEvals(await skips(4), {
+    agents: [agent],
+    runs: 1,
+    jobs: 1,
+    timeoutMs: 20_000,
+  });
+  expect(results.map((result) => result.pass)).toEqual([false, false, true, true]);
+  expect(results.map((result) => Boolean(result.error))).toEqual([true, true, false, false]);
 });
 
 test("runCase leaves dependencies and git history out of a skill at a repository root", async () => {

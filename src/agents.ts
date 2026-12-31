@@ -7,6 +7,7 @@ import { normalizeHostId } from "whohosts";
 import { agentLocations } from "whohosts/paths";
 import {
   antigravityConnection,
+  antigravityFailure,
   antigravitySkills,
   claudeCodeConnection,
   claudeCodeFailure,
@@ -48,8 +49,7 @@ export interface Agent {
   detect: SkillDetector;
   /** Undefined when the agent's events do not show a lost connection; its runs then end at the timeout. */
   connection?: ConnectionDetector;
-  /** Undefined when no real log of the agent failing at its API exists yet; such a run then counts as one without the skill. */
-  failure?: FailureDetector;
+  failure: FailureDetector;
   launch(input: LaunchInput): Promise<Launch>;
 }
 
@@ -186,6 +186,7 @@ const antigravity: Agent = {
   skillsDir: ".agents/skills",
   detect: antigravitySkills,
   connection: antigravityConnection,
+  failure: antigravityFailure,
   // Antigravity reads its login, global skills (~/.gemini/config/skills), MCP servers and rules under ~/.gemini. A
   // private HOME with only a copy of the CLI's Google login keeps the rest out. Headless mode denies commands, which
   // need --dangerously-skip-permissions, so the agent reads files but runs nothing.
