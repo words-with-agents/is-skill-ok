@@ -194,7 +194,7 @@ node example.mjs
 
 ## Agent behavior
 
-Temporary Git projects inherit your environment and contain only this skill. Detection or post-setup timeout sends process-group `SIGTERM` without forced kill.
+Temporary Git projects inherit your environment and contain only this skill, without `evals`, `node_modules` or `.git`. Detection or post-setup timeout sends process-group `SIGTERM` without forced kill.
 
 | Agent       | Skill                   | Load signal                                     | Home and limits                                                                                                                                                      |
 | ----------- | ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

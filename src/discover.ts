@@ -5,7 +5,8 @@ import { type AgentId, agents } from "./agents.ts";
 
 const roots = [...new Set(["skills", ...Object.values(agents).map((agent) => agent.skillsDir)])];
 
-const excluded = new Set(["node_modules", ".git"]);
+/** Never part of a skill, and often far larger than one. */
+export const excluded = new Set(["node_modules", ".git"]);
 
 export const login = "No agent CLI is ready. Install Claude Code and run claude auth login";
 
