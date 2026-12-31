@@ -1,4 +1,13 @@
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -378,4 +387,29 @@ test("runEvals keeps a run whose connection comes back, and later runs recover a
   });
   expect(results.map((result) => result.pass)).toEqual([true, false, false, true]);
   expect(results.map((result) => Boolean(result.error))).toEqual([false, true, false, false]);
+});
+
+test("runCase leaves dependencies and git history out of a skill at a repository root", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]\n",
+    "scripts/tune.mjs": "",
+    "scripts/node_modules/nested/index.js": "",
+    "node_modules/.pnpm/yaml/index.js": "",
+    ".git/HEAD": "ref: refs/heads/main\n",
+  });
+  await symlink(join(dir, "node_modules/.pnpm/yaml"), join(dir, "node_modules/yaml"));
+  const evals = await readSkillEvals(dir);
+  let staged: string[] = [];
+  const agent: Agent = {
+    ...agents.codex,
+    async launch({ work }) {
+      staged = await readdir(join(work, ".agents/skills/pit-stop"), { recursive: true });
+      return { command: process.execPath, args: ["-e", "console.log('{}')"], env: {} };
+    },
+  };
+  const project = await realpath(dir);
+  const result = await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 5000, project });
+  expect(result.error).toBeUndefined();
+  expect(staged.sort()).toEqual(["SKILL.md", "scripts", join("scripts", "tune.mjs")]);
 });

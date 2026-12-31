@@ -1,9 +1,10 @@
 import { execFile, spawn } from "node:child_process";
 import { cp, lstat, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Agent, AgentId } from "./agents.ts";
+import { excluded } from "./discover.ts";
 import { checkSkillName, projectInput, type SkillEvals, type TriggerCase } from "./evals.ts";
 
 export interface CaseResult {
@@ -91,7 +92,8 @@ export async function runCase(
       recursive: true,
       dereference: Boolean(options.project),
       filter: async (source) => {
-        if (source === join(evals.dir, "evals")) return false;
+        // A skill at the root of a repository sits next to its dependencies and history.
+        if (source === join(evals.dir, "evals") || excluded.has(basename(source))) return false;
         if (options.project) {
           const target = await projectInput(source, options.project);
           // Following directory links can introduce cycles or stage unrelated project trees.
