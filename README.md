@@ -98,7 +98,9 @@ pass   claude-code  skip     what is the capital of Australia?
 Claude Code: loaded pit-stop on 1/1 should-trigger prompts, stayed out of 1/1 should-not prompts
 ```
 
-`trigger` needs target detection. Without it, `skip` passes on any nonblank newline-terminated stdout line, even non-JSON with exit `2`. `FAIL` marks mismatches, `ERROR` run errors (flattened newlines). All pass exits `0`, else `1`. CLI setup errors reach stderr and exit `1` even with `--json`.
+Target detection passes `trigger`, fails `skip`. Otherwise, `skip` passes unless timeout, disconnection at exit or missing JSON causes `ERROR`. Mismatches show `FAIL`. All pass exits `0`, else `1`. Setup errors exit `1` on stderr even with `--json`.
+
+Claude Code and Codex get up to 30 seconds to reconnect. After a connection error, later runs stop at first loss until that agent reconnects.
 
 ## Add folder cases
 
@@ -192,7 +194,7 @@ node example.mjs
 
 ## Agent behavior
 
-Runs inherit your environment in temporary Git projects containing only this skill. First target detection or post-setup timeout attempts process-group `SIGTERM` without forced kill.
+Temporary Git projects inherit your environment and contain only this skill. Detection or post-setup timeout sends process-group `SIGTERM` without forced kill.
 
 | Agent       | Skill                   | Load signal                                     | Home and limits                                                                                                                                                      |
 | ----------- | ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

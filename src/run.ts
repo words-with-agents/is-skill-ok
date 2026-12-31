@@ -14,7 +14,7 @@ export interface CaseResult {
   loaded: string[];
   hit: boolean;
   pass: boolean;
-  /** Set when the agent timed out or failed before it produced an event, so the result says nothing about the skill. */
+  /** Set when the agent timed out, lost its connection or failed before it produced an event, so the result says nothing about the skill. */
   error?: string;
   /** The run's JSON events, when a log folder was given. */
   log?: string;
@@ -35,6 +35,9 @@ export interface RunOptions {
 }
 
 const run = promisify(execFile);
+
+/** Long enough for a short drop to recover inside the run. */
+const offlineMs = 30_000;
 
 function killGroup(pid: number | undefined): void {
   if (pid === undefined) return;
@@ -72,6 +75,8 @@ export async function runCase(
   item: TriggerCase,
   index: number,
   options: Pick<RunOptions, "model" | "timeoutMs" | "logDir" | "project">,
+  /** Agents an earlier run found offline. Their next run stops at its first lost connection, or clears the entry. */
+  offline = new Set<AgentId>(),
 ): Promise<CaseResult> {
   checkSkillName(evals.skill);
   const log = options.logDir && join(options.logDir, agent.id, logName(evals, item, index));
@@ -105,61 +110,83 @@ export async function runCase(
       home,
       model: options.model ?? agent.defaultModel,
     });
-    const exit = await new Promise<{ code: number | null; stderr: string; timedOut: boolean }>(
-      (resolve, reject) => {
-        const child = spawn(launch.command, launch.args, {
-          cwd: work,
-          env: { ...process.env, ...launch.env },
-          stdio: ["ignore", "pipe", "pipe"],
-          // Its own process group, so a stop also ends the helpers it started.
-          detached: true,
-        });
-        let buffer = "";
-        let stderr = "";
-        let killed = false;
-        let timedOut = false;
-        const stop = () => {
-          killed = true;
-          killGroup(child.pid);
-        };
-        const consume = (line: string) => {
-          if (!line.trim()) return;
-          lines.push(line);
-          let event: unknown;
-          try {
-            event = JSON.parse(line);
-            sawEvent = true;
-          } catch {
-            // A CLI may print a plain-text line between events; it is kept in the log but holds no tool call.
-            return;
-          }
-          for (const skill of agent.detect(event)) loaded.add(skill);
-          if (loaded.has(evals.skill) && !killed) stop();
-        };
-        const timer = setTimeout(() => {
-          timedOut = true;
-          stop();
-        }, options.timeoutMs);
-        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-          buffer += chunk;
-          const complete = buffer.split("\n");
-          buffer = complete.pop() ?? "";
-          for (const line of complete) consume(line);
-        });
-        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-          stderr = (stderr + chunk).slice(-4000);
-        });
-        child.on("error", reject);
-        child.on("close", (code) => {
-          clearTimeout(timer);
-          if (buffer) consume(buffer);
-          killGroup(child.pid);
-          resolve({ code, stderr, timedOut });
-        });
-      },
-    );
+    const exit = await new Promise<{
+      code: number | null;
+      stderr: string;
+      timedOut: boolean;
+      lostConnection: boolean;
+    }>((resolve, reject) => {
+      const child = spawn(launch.command, launch.args, {
+        cwd: work,
+        env: { ...process.env, ...launch.env },
+        stdio: ["ignore", "pipe", "pipe"],
+        // Its own process group, so a stop also ends the helpers it started.
+        detached: true,
+      });
+      let buffer = "";
+      let stderr = "";
+      let killed = false;
+      let timedOut = false;
+      let lostConnection = false;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const stop = () => {
+        clearTimeout(deadline);
+        killed = true;
+        killGroup(child.pid);
+      };
+      const disconnect = () => {
+        offline.add(agent.id);
+        lostConnection = true;
+        stop();
+      };
+      const consume = (line: string) => {
+        if (!line.trim()) return;
+        lines.push(line);
+        let event: unknown;
+        try {
+          event = JSON.parse(line);
+          sawEvent = true;
+        } catch {
+          // A CLI may print a plain-text line between events; it is kept in the log but holds no tool call.
+          return;
+        }
+        if (lostConnection || timedOut) return;
+        for (const skill of agent.detect(event)) loaded.add(skill);
+        if (loaded.has(evals.skill) && !killed) stop();
+        const connection = agent.connection?.(event);
+        if (connection === "ok") {
+          clearTimeout(deadline);
+          deadline = undefined;
+          offline.delete(agent.id);
+        } else if (connection === "lost" && !killed) {
+          if (offline.has(agent.id)) disconnect();
+          else deadline ??= setTimeout(disconnect, offlineMs);
+        }
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, options.timeoutMs);
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        buffer += chunk;
+        const complete = buffer.split("\n");
+        buffer = complete.pop() ?? "";
+        for (const line of complete) consume(line);
+      });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-4000);
+      });
+      child.on("error", reject);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (buffer) consume(buffer);
+        if (!killed && deadline !== undefined) disconnect();
+        killGroup(child.pid);
+        resolve({ code, stderr, timedOut, lostConnection });
+      });
+    });
     const hit = loaded.has(evals.skill);
-    const failed = !hit && (exit.timedOut || !sawEvent);
+    const failed = !hit && (exit.timedOut || exit.lostConnection || !sawEvent);
     const result: CaseResult = {
       agent: agent.id,
       case: item,
@@ -169,10 +196,12 @@ export async function runCase(
       pass: !failed && hit === (item.expected === "trigger"),
       ...(failed
         ? {
-            error: exit.timedOut
-              ? `${agent.label} timed out after ${options.timeoutMs / 1000}s.`
-              : exit.stderr.trim().split("\n").slice(-3).join("\n") ||
-                `${agent.label} exited with code ${exit.code} and no JSON events.`,
+            error: exit.lostConnection
+              ? `${agent.label} could not reach its API. Check the connection, then run it again.`
+              : exit.timedOut
+                ? `${agent.label} timed out after ${options.timeoutMs / 1000}s.`
+                : exit.stderr.trim().split("\n").slice(-3).join("\n") ||
+                  `${agent.label} exited with code ${exit.code} and no JSON events.`,
           }
         : {}),
     };
@@ -195,11 +224,12 @@ export async function runEvals(evals: SkillEvals, options: RunOptions): Promise<
     ).flat(),
   );
   const results: CaseResult[] = [];
+  const offline = new Set<AgentId>();
   await Promise.all(
     Array.from({ length: Math.min(options.jobs, queue.length) }, async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {
         const { agent, item, index } = next;
-        const result = await runCase(agent, evals, item, index, options).catch(
+        const result = await runCase(agent, evals, item, index, options, offline).catch(
           // One broken run, such as a temp folder that will not delete, should not throw away the others.
           (error: Error): CaseResult => ({
             agent: agent.id,

@@ -1,7 +1,7 @@
 import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { expect, onTestFinished, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { agents, type Agent } from "../src/agents.ts";
 import { readSkillEvals } from "../src/evals.ts";
 import { type CaseResult, runCase, runEvals, score } from "../src/run.ts";
@@ -309,4 +309,73 @@ test("score tallies trigger, skip, and error counts per agent without cross-agen
     skip: { passed: 0, total: 0 },
     errors: 0,
   });
+});
+
+const lost = '{"type":"error","message":"Reconnecting... waiting for network (Connection failed)"}';
+const hit =
+  '{"type":"item.started","item":{"type":"command_execution","command":"cat pit-stop/SKILL.md"}}';
+const reply = '{"type":"item.completed","item":{"type":"agent_message","text":"Hi"}}';
+
+function printing(outputs: string[][], hang = true): Agent {
+  let launches = 0;
+  return {
+    ...agents.codex,
+    async launch() {
+      const lines = outputs[launches++] ?? [];
+      return {
+        command: process.execPath,
+        args: [
+          "-e",
+          `for (const line of ${JSON.stringify(lines)}) console.log(line);${hang ? "setInterval(() => {}, 1000);" : ""}`,
+        ],
+        env: {},
+      };
+    },
+  };
+}
+
+async function skips(count: number) {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": `skip: [${Array.from({ length: count }, (_, i) => `hello ${i}`).join(", ")}]\n`,
+  });
+  return readSkillEvals(dir);
+}
+
+test("runEvals reports an offline agent and stops its next runs at their first lost connection", async () => {
+  const schedule = globalThis.setTimeout;
+  vi.stubGlobal("setTimeout", (callback: () => void, ms: number) =>
+    schedule(callback, ms === 30_000 ? 10 : ms),
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const agent = printing([[lost], [lost, reply], [lost, reply]]);
+  const results = await runEvals(await skips(3), {
+    agents: [agent],
+    runs: 1,
+    jobs: 1,
+    timeoutMs: 20_000,
+  });
+  expect(results.map((result) => [result.pass, result.error])).toEqual(
+    Array.from({ length: 3 }, () => [
+      false,
+      "Codex could not reach its API. Check the connection, then run it again.",
+    ]),
+  );
+});
+
+test("runEvals keeps a run whose connection comes back, and later runs recover after an outage", async () => {
+  const agent = printing(
+    [[lost, reply, lost, reply], [lost, lost, lost], [hit], [lost, reply]],
+    false,
+  );
+  const results = await runEvals(await skips(4), {
+    agents: [agent],
+    runs: 1,
+    jobs: 1,
+    timeoutMs: 20_000,
+  });
+  expect(results.map((result) => result.pass)).toEqual([true, false, false, true]);
+  expect(results.map((result) => Boolean(result.error))).toEqual([false, true, false, false]);
 });
