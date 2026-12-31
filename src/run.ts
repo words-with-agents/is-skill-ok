@@ -77,7 +77,7 @@ export async function runCase(
   item: TriggerCase,
   index: number,
   options: Pick<RunOptions, "model" | "timeoutMs" | "logDir" | "project">,
-  /** Agents an earlier run found offline. Their next run stops at its first lost connection, or clears the entry. */
+  /** Agents whose API gave an earlier run no reply. Their next run stops at its first failed request, or clears the entry. */
   offline = new Set<AgentId>(),
 ): Promise<CaseResult> {
   checkSkillName(evals.skill);
@@ -134,6 +134,8 @@ export async function runCase(
       let timedOut = false;
       let lostConnection = false;
       let failure: string | undefined;
+      /** The last word on the API was a failed request. */
+      let unanswered = false;
       let deadline: ReturnType<typeof setTimeout> | undefined;
       const stop = () => {
         clearTimeout(deadline);
@@ -163,13 +165,15 @@ export async function runCase(
         track(agent.connection?.(event));
       };
       const track = (connection: ReturnType<ConnectionDetector>) => {
-        if (connection === "ok") {
+        if (!connection) return;
+        unanswered = connection !== "ok";
+        if (connection === "ok") offline.delete(agent.id);
+        else if (connection !== "retrying" && offline.has(agent.id) && !killed) return disconnect();
+        if (connection !== "lost") {
           clearTimeout(deadline);
           deadline = undefined;
-          offline.delete(agent.id);
-        } else if (connection === "lost" && !killed) {
-          if (offline.has(agent.id)) disconnect();
-          else deadline ??= setTimeout(disconnect, offlineMs);
+        } else if (!killed) {
+          deadline ??= setTimeout(disconnect, offlineMs);
         }
       };
       const timer = setTimeout(() => {
@@ -195,7 +199,10 @@ export async function runCase(
       child.on("close", (code) => {
         clearTimeout(timer);
         if (buffer) consume(buffer);
-        if (!killed && deadline !== undefined) disconnect();
+        clearTimeout(deadline);
+        // The run got all of the agent's own retries, or the whole timeout, without a reply.
+        if (unanswered && !lostConnection) offline.add(agent.id);
+        if (unanswered && !killed && failure === undefined) lostConnection = true;
         killGroup(child.pid);
         resolve({ code, stderr, timedOut, lostConnection, failure });
       });
@@ -213,7 +220,7 @@ export async function runCase(
       ...(failed
         ? {
             error: exit.lostConnection
-              ? `${agent.label} could not reach its API. Check the connection and its sign-in, then run it again.`
+              ? `${agent.label} got no answer from its API. Check the connection, its sign-in and its usage limit, then run it again.`
               : exit.timedOut
                 ? `${agent.label} timed out after ${options.timeoutMs / 1000}s.`
                 : exit.failure !== undefined

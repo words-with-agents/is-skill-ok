@@ -1,8 +1,13 @@
 /** The skills that one event of an agent's JSON stream shows the agent loading. */
 export type SkillDetector = (event: unknown) => string[];
 
-/** Whether one event, or a piece of stderr text, shows the agent cut off from its API, or proves that the API answered. */
-export type ConnectionDetector = (event: unknown) => "lost" | "ok" | undefined;
+/**
+ * What one event, or a piece of stderr text, says about the agent's API: no answer (`lost`), an HTTP error that the
+ * agent will retry (`refused`), a retry that may still switch to a working connection (`retrying`), or a real reply (`ok`).
+ */
+export type ConnectionDetector = (
+  event: unknown,
+) => "lost" | "refused" | "retrying" | "ok" | undefined;
 
 /** The agent's own message when one event shows the prompt ended in an error from its API, such as a usage limit or an expired login. */
 export type FailureDetector = (event: unknown) => string | undefined;
@@ -39,7 +44,7 @@ export const claudeCodeSkills: SkillDetector = (event) => {
 export const claudeCodeConnection: ConnectionDetector = (event) => {
   if (!isJson(event)) return undefined;
   if (event.type === "system" && event.subtype === "api_retry")
-    return event.error_status === null ? "lost" : "ok";
+    return event.error_status === null ? "lost" : "refused";
   if (event.type === "assistant" && isJson(event.message) && event.message.model !== "<synthetic>")
     return "ok";
   return undefined;
@@ -63,10 +68,11 @@ export const codexSkills: SkillDetector = (event) => {
 /** Codex: earlier `Reconnecting... n/5` events can end in a working HTTPS fallback, so only the final wait counts. */
 export const codexConnection: ConnectionDetector = (event) => {
   if (!isJson(event)) return undefined;
-  if (event.type === "error")
-    return String(event.message).startsWith("Reconnecting... waiting for network")
-      ? "lost"
-      : undefined;
+  if (event.type === "error") {
+    const message = String(event.message);
+    if (message.startsWith("Reconnecting... waiting for network")) return "lost";
+    return message.startsWith("Reconnecting...") ? "retrying" : undefined;
+  }
   return isJson(event.item) && event.item.type !== "error" ? "ok" : undefined;
 };
 
@@ -82,6 +88,15 @@ export const antigravityConnection: ConnectionDetector = (event) => {
     return event.includes("Authentication required.") ? "lost" : undefined;
   return isJson(event) && event.event === "init" ? "ok" : undefined;
 };
+
+/** Antigravity: the final event of a run that an error ended. */
+export const antigravityFailure: FailureDetector = (event) =>
+  isJson(event) &&
+  event.event === "result" &&
+  isJson(event.result) &&
+  event.result.status === "ERROR"
+    ? String(event.result.error)
+    : undefined;
 
 /** Antigravity (`--output-format stream-json`): a tool step, usually `read_file`, whose parameters name `<name>/SKILL.md`. */
 export const antigravitySkills: SkillDetector = (event) => {
