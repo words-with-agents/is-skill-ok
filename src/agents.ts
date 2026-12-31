@@ -6,6 +6,7 @@ import { type Adapter, adapters } from "whohosts/adapters";
 import { normalizeHostId } from "whohosts";
 import { agentLocations } from "whohosts/paths";
 import {
+  antigravityConnection,
   antigravitySkills,
   claudeCodeConnection,
   claudeCodeFailure,
@@ -184,12 +185,15 @@ const antigravity: Agent = {
   label: "Antigravity",
   skillsDir: ".agents/skills",
   detect: antigravitySkills,
+  connection: antigravityConnection,
   // Antigravity reads its login, global skills (~/.gemini/config/skills), MCP servers and rules under ~/.gemini. A
   // private HOME with only a copy of the CLI's Google login keeps the rest out. Headless mode denies commands, which
   // need --dangerously-skip-permissions, so the agent reads files but runs nothing.
   launch: async ({ prompt, home, model }) => {
     const cli = join(home, ".gemini/antigravity-cli");
-    await mkdir(cli, { recursive: true });
+    await mkdir(join(cli, "cache"), { recursive: true });
+    // The login is the file copied below. Without this marker, a new home on a machine with no keyring waits 5 s for one.
+    await writeFile(join(cli, "cache/antigravity-keyring-unavailable"), "");
     await copyFile(agyToken(), join(cli, "antigravity-oauth-token")).catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
