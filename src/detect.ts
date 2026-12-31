@@ -1,7 +1,7 @@
 /** The skills that one event of an agent's JSON stream shows the agent loading. */
 export type SkillDetector = (event: unknown) => string[];
 
-/** Whether one event shows the agent cut off from its API, or proves that the API answered. */
+/** Whether one event, or a piece of stderr text, shows the agent cut off from its API, or proves that the API answered. */
 export type ConnectionDetector = (event: unknown) => "lost" | "ok" | undefined;
 
 type Json = Record<string, unknown>;
@@ -59,6 +59,13 @@ export const codexConnection: ConnectionDetector = (event) => {
       ? "lost"
       : undefined;
   return isJson(event.item) && event.item.type !== "error" ? "ok" : undefined;
+};
+
+/** Antigravity: without a login it can refresh, it prints a link on stderr and waits a minute for a browser. It starts its stream only after that. */
+export const antigravityConnection: ConnectionDetector = (event) => {
+  if (typeof event === "string")
+    return event.includes("Authentication required.") ? "lost" : undefined;
+  return isJson(event) && event.event === "init" ? "ok" : undefined;
 };
 
 /** Antigravity (`--output-format stream-json`): a tool step, usually `read_file`, whose parameters name `<name>/SKILL.md`. */

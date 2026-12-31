@@ -369,9 +369,24 @@ test("runEvals reports an offline agent and stops its next runs at their first l
   expect(results.map((result) => [result.pass, result.error])).toEqual(
     Array.from({ length: 3 }, () => [
       false,
-      "Codex could not reach its API. Check the connection, then run it again.",
+      "Codex could not reach its API. Check the connection and its sign-in, then run it again.",
     ]),
   );
+});
+
+test("runCase stops an agent that waits for a browser login on stderr", async () => {
+  const wait = `process.stderr.write("Authentication ");
+setTimeout(() => process.stderr.write("required. Please visit the URL to log in:"), 100);
+setTimeout(() => {}, 20_000);`;
+  const agent: Agent = {
+    ...agents["antigravity-cli"],
+    launch: async () => ({ command: process.execPath, args: ["-e", wait], env: {} }),
+  };
+  const offline = new Set([agent.id]);
+  const evals = await skips(1);
+  const result = await runCase(agent, evals, evals.cases[0]!, 1, { timeoutMs: 15_000 }, offline);
+  expect(result.pass).toBe(false);
+  expect(result.error).toContain("could not reach its API");
 });
 
 test("runEvals keeps a run whose connection comes back, and later runs recover after an outage", async () => {
