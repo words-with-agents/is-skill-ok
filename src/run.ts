@@ -161,7 +161,7 @@ export async function runCase(
         if (lostConnection || timedOut) return;
         for (const skill of agent.detect(event)) loaded.add(skill);
         if (loaded.has(evals.skill) && !killed) stop();
-        failure ??= agent.failure(event);
+        failure ??= agent.failure?.(event);
         track(agent.connection?.(event));
       };
       const track = (connection: ReturnType<ConnectionDetector>) => {
@@ -201,7 +201,7 @@ export async function runCase(
         if (buffer) consume(buffer);
         clearTimeout(deadline);
         // The run got all of the agent's own retries, or the whole timeout, without a reply.
-        if (unanswered) offline.add(agent.id);
+        if (unanswered && !lostConnection) offline.add(agent.id);
         if (unanswered && !killed && failure === undefined) lostConnection = true;
         killGroup(child.pid);
         resolve({ code, stderr, timedOut, lostConnection, failure });

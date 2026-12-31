@@ -425,9 +425,10 @@ test("runEvals stops later runs at their first retry once an agent's retries hav
   const refused = '{"type":"system","subtype":"api_retry","error_status":529}';
   const answer = '{"type":"assistant","message":{"model":"sonnet","content":[]}}';
   const agent: Agent = {
-    ...printing([[refused, refused], [refused], [answer], [refused, answer]], false),
+    ...printing([[refused, refused], [refused, answer], [answer], [refused, answer]], false),
     detect: agents["claude-code"].detect,
     connection: agents["claude-code"].connection,
+    failure: undefined,
   };
   const results = await runEvals(await skips(4), {
     agents: [agent],

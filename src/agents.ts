@@ -49,7 +49,7 @@ export interface Agent {
   detect: SkillDetector;
   /** Undefined when the agent's events do not show a lost connection; its runs then end at the timeout. */
   connection?: ConnectionDetector;
-  failure: FailureDetector;
+  failure?: FailureDetector;
   launch(input: LaunchInput): Promise<Launch>;
 }
 
