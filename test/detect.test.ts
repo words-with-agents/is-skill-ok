@@ -2,17 +2,29 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
 import {
   antigravitySkills,
+  claudeCodeConnection,
   claudeCodeSkills,
+  codexConnection,
   codexSkills,
+  type ConnectionDetector,
   type SkillDetector,
 } from "../src/detect.ts";
 
 // Real runs of pit-stop's evals: one should-trigger prompt (stopped at the first hit) and one should-not prompt.
+function events(fixture: string): unknown[] {
+  const text = readFileSync(new URL(`fixtures/${fixture}.jsonl`, import.meta.url), "utf8");
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
 function loaded(detector: SkillDetector, fixture: string): string[] {
-  const lines = readFileSync(new URL(`fixtures/${fixture}.jsonl`, import.meta.url), "utf8").split(
-    "\n",
-  );
-  return lines.filter(Boolean).flatMap((line) => detector(JSON.parse(line)));
+  return events(fixture).flatMap((event) => detector(event));
+}
+
+function connection(detector: ConnectionDetector, fixture: string): Set<string> {
+  return new Set(events(fixture).flatMap((event) => detector(event) ?? []));
 }
 
 describe.each([
@@ -32,6 +44,21 @@ describe.each([
     const others = ["claude-code", "codex", "antigravity"].filter((other) => other !== agent);
     for (const other of others) expect(loaded(detector, `${other}-trigger`)).toEqual([]);
   });
+});
+
+// The offline logs are real runs behind a proxy that refuses every connection.
+test.each([
+  ["claude-code", claudeCodeConnection],
+  ["codex", codexConnection],
+] as const)("%s: tells a lost connection from a working one", (agent, detector) => {
+  expect(connection(detector, `${agent}-offline`)).toEqual(new Set(["lost"]));
+  expect(connection(detector, `${agent}-trigger`)).toEqual(new Set(["ok"]));
+  expect(connection(detector, `${agent}-skip`)).toEqual(new Set(["ok"]));
+});
+
+test("Claude Code: a retry after an HTTP error is not a lost connection", () => {
+  const event = { type: "system", subtype: "api_retry", attempt: 1, error_status: 529 };
+  expect(claudeCodeConnection(event)).toBe("ok");
 });
 
 test("Claude Code: another skill is reported under its own name", () => {

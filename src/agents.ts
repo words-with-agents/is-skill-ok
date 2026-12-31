@@ -5,7 +5,15 @@ import { delimiter, join, resolve } from "node:path";
 import { type Adapter, adapters } from "whohosts/adapters";
 import { normalizeHostId } from "whohosts";
 import { agentLocations } from "whohosts/paths";
-import { antigravitySkills, claudeCodeSkills, codexSkills, type SkillDetector } from "./detect.ts";
+import {
+  antigravitySkills,
+  claudeCodeConnection,
+  claudeCodeSkills,
+  codexConnection,
+  codexSkills,
+  type ConnectionDetector,
+  type SkillDetector,
+} from "./detect.ts";
 
 export type AgentId = "claude-code" | "codex" | "antigravity-cli";
 
@@ -34,6 +42,8 @@ export interface Agent {
   /** Used when `--model` is not given. Undefined leaves the CLI's own default. */
   defaultModel?: string;
   detect: SkillDetector;
+  /** Undefined when the agent's events do not show a lost connection; its runs then end at the timeout. */
+  connection?: ConnectionDetector;
   launch(input: LaunchInput): Promise<Launch>;
 }
 
@@ -43,6 +53,7 @@ const claudeCode: Agent = {
   skillsDir: ".claude/skills",
   defaultModel: "sonnet",
   detect: claudeCodeSkills,
+  connection: claudeCodeConnection,
   // Claude Code keeps the host home: its OAuth login refreshes in place, and a copy could rotate the host's token.
   // `--setting-sources project` leaves out the user's settings, skills and plugins, `--strict-mcp-config` their MCP servers.
   // Bash, Edit and Write are denied in print mode without allow rules, so nothing runs.
@@ -87,6 +98,7 @@ const codex: Agent = {
   label: "Codex",
   skillsDir: ".agents/skills",
   detect: codexSkills,
+  connection: codexConnection,
   // A private HOME and CODEX_HOME keep out the user's skills, AGENTS.md, MCP servers and plugins. The login and the
   // model provider come along: auth.json, and the model keys and provider tables of config.toml.
   launch: async ({ prompt, home, model }) => {

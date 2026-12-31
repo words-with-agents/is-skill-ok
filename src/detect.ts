@@ -1,6 +1,9 @@
 /** The skills that one event of an agent's JSON stream shows the agent loading. */
 export type SkillDetector = (event: unknown) => string[];
 
+/** Whether one event shows the agent cut off from its API, or proves that the API answered. */
+export type ConnectionDetector = (event: unknown) => "lost" | "ok" | undefined;
+
 type Json = Record<string, unknown>;
 
 const isJson = (value: unknown): value is Json =>
@@ -29,6 +32,16 @@ export const claudeCodeSkills: SkillDetector = (event) => {
   );
 };
 
+/** Claude Code: a retry without an HTTP status got no answer. A `<synthetic>` message is Claude Code's own error text. */
+export const claudeCodeConnection: ConnectionDetector = (event) => {
+  if (!isJson(event)) return undefined;
+  if (event.type === "system" && event.subtype === "api_retry")
+    return event.error_status === null ? "lost" : "ok";
+  if (event.type === "assistant" && isJson(event.message) && event.message.model !== "<synthetic>")
+    return "ok";
+  return undefined;
+};
+
 /** Codex (`codex exec --json`): Codex has no skill tool; it reads `<name>/SKILL.md` with a shell command. */
 export const codexSkills: SkillDetector = (event) => {
   if (!isJson(event) || !String(event.type).startsWith("item.") || !isJson(event.item)) return [];
@@ -36,6 +49,16 @@ export const codexSkills: SkillDetector = (event) => {
   return item.type === "command_execution" && typeof item.command === "string"
     ? skillsInText(item.command)
     : [];
+};
+
+/** Codex: earlier `Reconnecting... n/5` events can end in a working HTTPS fallback, so only the final wait counts. */
+export const codexConnection: ConnectionDetector = (event) => {
+  if (!isJson(event)) return undefined;
+  if (event.type === "error")
+    return String(event.message).startsWith("Reconnecting... waiting for network")
+      ? "lost"
+      : undefined;
+  return isJson(event.item) && event.item.type !== "error" ? "ok" : undefined;
 };
 
 /** Antigravity (`--output-format stream-json`): a tool step, usually `read_file`, whose parameters name `<name>/SKILL.md`. */

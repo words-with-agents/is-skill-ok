@@ -192,7 +192,7 @@ node example.mjs
 
 ## Agent behavior
 
-Runs inherit your environment in temporary Git projects containing only this skill. First target detection or post-setup timeout attempts process-group `SIGTERM` without forced kill.
+Runs inherit your environment in temporary Git projects containing only this skill. First target detection or post-setup timeout attempts process-group `SIGTERM` without forced kill. Claude Code and Codex runs also stop with `ERROR` after 30 seconds without a connection.
 
 | Agent       | Skill                   | Load signal                                     | Home and limits                                                                                                                                                      |
 | ----------- | ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
