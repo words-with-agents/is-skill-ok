@@ -124,3 +124,17 @@ test.runIf(process.platform !== "win32")("keeps separate eval folders sharing a 
     /skills\/first --agents codex\nnpx is-skill-ok skills\/second --agents codex/,
   );
 });
+
+test.runIf(process.platform !== "win32")("follows a linked root only inside another root", () => {
+  const { home, cwd, skill } = workspace();
+  skill(join(cwd, "library/example"));
+  skill(join(cwd, ".hidden/skills/example"));
+  symlinkSync(join(cwd, "library"), join(cwd, "skills"));
+  symlinkSync(join(cwd, ".hidden"), join(cwd, "linked"));
+  symlinkSync(cwd, join(cwd, "cycle"));
+  expect(() => discoverSkill(cwd, ["codex"], home)).toThrow("Pass a folder");
+  mkdirSync(join(cwd, ".claude"));
+  symlinkSync(join(cwd, "library"), join(cwd, ".claude/skills"));
+  const folder = join(cwd, ".claude/skills/example");
+  expect(discoverSkill(cwd, ["codex"], home)).toEqual({ folder, project: cwd });
+});
