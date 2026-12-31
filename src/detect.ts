@@ -4,6 +4,9 @@ export type SkillDetector = (event: unknown) => string[];
 /** Whether one event shows the agent cut off from its API, or proves that the API answered. */
 export type ConnectionDetector = (event: unknown) => "lost" | "ok" | undefined;
 
+/** The agent's own message when one event shows the prompt ended in an error from its API, such as a usage limit or an expired login. */
+export type FailureDetector = (event: unknown) => string | undefined;
+
 type Json = Record<string, unknown>;
 
 const isJson = (value: unknown): value is Json =>
@@ -42,6 +45,12 @@ export const claudeCodeConnection: ConnectionDetector = (event) => {
   return undefined;
 };
 
+/** Claude Code: the final event still says `subtype: "success"` when the API refused every attempt. */
+export const claudeCodeFailure: FailureDetector = (event) =>
+  isJson(event) && event.type === "result" && event.terminal_reason === "api_error"
+    ? String(event.result)
+    : undefined;
+
 /** Codex (`codex exec --json`): Codex has no skill tool; it reads `<name>/SKILL.md` with a shell command. */
 export const codexSkills: SkillDetector = (event) => {
   if (!isJson(event) || !String(event.type).startsWith("item.") || !isJson(event.item)) return [];
@@ -60,6 +69,12 @@ export const codexConnection: ConnectionDetector = (event) => {
       : undefined;
   return isJson(event.item) && event.item.type !== "error" ? "ok" : undefined;
 };
+
+/** Codex: `turn.failed` ends a turn that the API refused. */
+export const codexFailure: FailureDetector = (event) =>
+  isJson(event) && event.type === "turn.failed" && isJson(event.error)
+    ? String(event.error.message)
+    : undefined;
 
 /** Antigravity (`--output-format stream-json`): a tool step, usually `read_file`, whose parameters name `<name>/SKILL.md`. */
 export const antigravitySkills: SkillDetector = (event) => {

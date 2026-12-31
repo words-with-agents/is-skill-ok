@@ -8,10 +8,13 @@ import { agentLocations } from "whohosts/paths";
 import {
   antigravitySkills,
   claudeCodeConnection,
+  claudeCodeFailure,
   claudeCodeSkills,
   codexConnection,
+  codexFailure,
   codexSkills,
   type ConnectionDetector,
+  type FailureDetector,
   type SkillDetector,
 } from "./detect.ts";
 
@@ -44,6 +47,8 @@ export interface Agent {
   detect: SkillDetector;
   /** Undefined when the agent's events do not show a lost connection; its runs then end at the timeout. */
   connection?: ConnectionDetector;
+  /** Undefined when no real log of the agent failing at its API exists yet; such a run then counts as one without the skill. */
+  failure?: FailureDetector;
   launch(input: LaunchInput): Promise<Launch>;
 }
 
@@ -54,6 +59,7 @@ const claudeCode: Agent = {
   defaultModel: "sonnet",
   detect: claudeCodeSkills,
   connection: claudeCodeConnection,
+  failure: claudeCodeFailure,
   // Claude Code keeps the host home: its OAuth login refreshes in place, and a copy could rotate the host's token.
   // `--setting-sources project` leaves out the user's settings, skills and plugins, `--strict-mcp-config` their MCP servers.
   // Bash, Edit and Write are denied in print mode without allow rules, so nothing runs.
@@ -99,6 +105,7 @@ const codex: Agent = {
   skillsDir: ".agents/skills",
   detect: codexSkills,
   connection: codexConnection,
+  failure: codexFailure,
   // A private HOME and CODEX_HOME keep out the user's skills, AGENTS.md, MCP servers and plugins. The login and the
   // model provider come along: auth.json, and the model keys and provider tables of config.toml.
   launch: async ({ prompt, home, model }) => {
