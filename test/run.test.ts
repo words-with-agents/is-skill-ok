@@ -375,7 +375,8 @@ test("runEvals reports an offline agent and stops its next runs at their first l
 });
 
 test("runCase stops an agent that waits for a browser login on stderr", async () => {
-  const wait = `console.error("Authentication required. Please visit the URL to log in:");
+  const wait = `process.stderr.write("Authentication ");
+setTimeout(() => process.stderr.write("required. Please visit the URL to log in:"), 100);
 setTimeout(() => {}, 20_000);`;
   const agent: Agent = {
     ...agents["antigravity-cli"],

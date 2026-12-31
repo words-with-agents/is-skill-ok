@@ -128,6 +128,7 @@ export async function runCase(
       });
       let buffer = "";
       let stderr = "";
+      let pendingStderr = "";
       let killed = false;
       let timedOut = false;
       let lostConnection = false;
@@ -180,7 +181,12 @@ export async function runCase(
       });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
         stderr = (stderr + chunk).slice(-4000);
-        if (!killed) track(agent.connection?.(chunk));
+        // A login prompt can span writes and need not end in a newline.
+        if (killed || !agent.connection) return;
+        const text = pendingStderr + chunk;
+        const connection = agent.connection(text);
+        pendingStderr = connection ? "" : text.slice(text.lastIndexOf("\n") + 1).slice(-4000);
+        track(connection);
       });
       child.on("error", reject);
       child.on("close", (code) => {
