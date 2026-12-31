@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Agent, AgentId } from "./agents.ts";
+import type { ConnectionDetector } from "./detect.ts";
 import { excluded } from "./discover.ts";
 import { checkSkillName, projectInput, type SkillEvals, type TriggerCase } from "./evals.ts";
 
@@ -155,7 +156,9 @@ export async function runCase(
         if (lostConnection || timedOut) return;
         for (const skill of agent.detect(event)) loaded.add(skill);
         if (loaded.has(evals.skill) && !killed) stop();
-        const connection = agent.connection?.(event);
+        track(agent.connection?.(event));
+      };
+      const track = (connection: ReturnType<ConnectionDetector>) => {
         if (connection === "ok") {
           clearTimeout(deadline);
           deadline = undefined;
@@ -177,6 +180,7 @@ export async function runCase(
       });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
         stderr = (stderr + chunk).slice(-4000);
+        if (!killed) track(agent.connection?.(chunk));
       });
       child.on("error", reject);
       child.on("close", (code) => {
@@ -199,7 +203,7 @@ export async function runCase(
       ...(failed
         ? {
             error: exit.lostConnection
-              ? `${agent.label} could not reach its API. Check the connection, then run it again.`
+              ? `${agent.label} could not reach its API. Check the connection and its sign-in, then run it again.`
               : exit.timedOut
                 ? `${agent.label} timed out after ${options.timeoutMs / 1000}s.`
                 : exit.stderr.trim().split("\n").slice(-3).join("\n") ||

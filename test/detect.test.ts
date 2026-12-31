@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
 import {
+  antigravityConnection,
   antigravitySkills,
   claudeCodeConnection,
   claudeCodeSkills,
@@ -54,6 +55,13 @@ test.each([
   expect(connection(detector, `${agent}-offline`)).toEqual(new Set(["lost"]));
   expect(connection(detector, `${agent}-trigger`)).toEqual(new Set(["ok"]));
   expect(connection(detector, `${agent}-skip`)).toEqual(new Set(["ok"]));
+});
+
+test("Antigravity: a login prompt is a lost connection until the stream starts", () => {
+  expect(antigravityConnection("Authentication required. Please visit the URL to log in:")).toBe(
+    "lost",
+  );
+  expect(connection(antigravityConnection, "antigravity-skip")).toEqual(new Set(["ok"]));
 });
 
 test("Claude Code: a retry after an HTTP error is not a lost connection", () => {

@@ -100,7 +100,7 @@ Claude Code: loaded pit-stop on 1/1 should-trigger prompts, stayed out of 1/1 sh
 
 Target detection passes `trigger`, fails `skip`. Otherwise, `skip` passes unless timeout, disconnection at exit or missing JSON causes `ERROR`. Mismatches show `FAIL`. All pass exits `0`, else `1`. Setup errors exit `1` on stderr even with `--json`.
 
-Claude Code and Codex get up to 30 seconds to reconnect. After a connection error, later runs stop at first loss until that agent reconnects.
+Agents get up to 30 seconds to reconnect. After a connection error, later runs stop at first loss until that agent reconnects.
 
 ## Add folder cases
 
