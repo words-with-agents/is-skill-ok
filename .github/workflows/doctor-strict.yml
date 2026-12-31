@@ -19,9 +19,9 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Check changed library code
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          # The base branch can advance between the event and creation of the test merge.
+          BASE=$(git rev-parse HEAD^1)
           if git diff --quiet "$BASE" HEAD -- src .github/workflows/doctor-strict.yml; then
             exit 0
           fi
