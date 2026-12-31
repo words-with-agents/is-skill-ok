@@ -1,9 +1,11 @@
-import { existsSync, globSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { type AgentId, agents } from "./agents.ts";
 
 const roots = [...new Set(["skills", ...Object.values(agents).map((agent) => agent.skillsDir)])];
+
+const excluded = new Set(["node_modules", ".git"]);
 
 export const login = "No agent CLI is ready. Install Claude Code and run claude auth login";
 
@@ -16,6 +18,52 @@ export function skillCommand(folder: string, cwd: string, ids: readonly AgentId[
 
 function hasSkill(folder: string): boolean {
   return statSync(join(folder, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function readEntries(folder: string): Dirent[] {
+  try {
+    return readdirSync(folder, { withFileTypes: true });
+  } catch {
+    // An unreadable folder must not hide the skills in the rest of the project.
+    return [];
+  }
+}
+
+/** The folders and links that match `**\/<root>/*`, in one walk because a glob per root is slow on large projects. */
+function skillEntries(project: string): Dirent[] {
+  const found: Dirent[] = [];
+  // Each pattern is what is left to match below the folder.
+  function walk(folder: string, patterns: string[][]) {
+    const [head, ...tail] = patterns[0]!;
+    // Opens the one name that can match, since a linked folder may allow that without being listable.
+    if (patterns.length === 1 && head !== "**" && head !== "*")
+      return walk(join(folder, head!), [tail]);
+    for (const entry of readEntries(folder)) {
+      const { name } = entry;
+      const directory = entry.isDirectory();
+      if (!directory && !entry.isSymbolicLink()) continue;
+      const hidden = name.startsWith(".");
+      const next: string[][] = [];
+      for (const pattern of patterns) {
+        const [first, ...rest] = pattern;
+        if (first === "*") {
+          if (!hidden) found.push(entry);
+        } else if (first !== "**") {
+          if (first === name) next.push(rest);
+        } else if (!excluded.has(name) && (!hidden || rest[0] === name)) {
+          // `**` does not cross links, so a linked root only counts inside another root.
+          if (directory) next.push(pattern);
+          if (rest[0] === name) next.push(rest, ...(directory ? [rest.slice(1)] : []));
+        }
+      }
+      if (next.length) walk(join(folder, name), next);
+    }
+  }
+  walk(
+    project,
+    roots.map((root) => ["**", ...root.split("/"), "*"]),
+  );
+  return found;
 }
 
 export function discoverSkill(cwd: string, ids: readonly AgentId[], home = homedir()) {
@@ -37,7 +85,6 @@ export function discoverSkill(cwd: string, ids: readonly AgentId[], home = homed
     }
     if (folder === dirname(folder)) break;
   }
-  const excluded = new Set(["node_modules", ".git"]);
   function allowed(path: string) {
     const target = relative(project, path);
     return (
@@ -45,14 +92,7 @@ export function discoverSkill(cwd: string, ids: readonly AgentId[], home = homed
     );
   }
   const folders = new Set<string>();
-  for (const entry of globSync(
-    roots.map((root) => `**/${root}/*`),
-    {
-      cwd: project,
-      withFileTypes: true,
-      exclude: (entry) => excluded.has(entry.name),
-    },
-  )) {
+  for (const entry of skillEntries(project)) {
     const path = join(entry.parentPath, entry.name);
     if (entry.isDirectory()) folders.add(path);
     else if (entry.isSymbolicLink() && existsSync(path)) {
