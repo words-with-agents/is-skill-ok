@@ -334,13 +334,6 @@ function printing(outputs: string[][], hang = true): Agent {
   };
 }
 
-// Every reading of the clock is 20 s after the last one.
-function fastClock() {
-  let now = 0;
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 20_000));
-  onTestFinished(() => clock.mockRestore());
-}
-
 async function skips(count: number) {
   const dir = await skill({
     "SKILL.md": skillFile,
@@ -350,8 +343,14 @@ async function skips(count: number) {
 }
 
 test("runEvals reports an offline agent and stops its next runs at their first lost connection", async () => {
-  fastClock();
-  const agent = printing([[lost, lost, lost], [lost], [lost]]);
+  const schedule = globalThis.setTimeout;
+  vi.stubGlobal("setTimeout", (callback: () => void, ms: number) =>
+    schedule(callback, ms === 30_000 ? 10 : ms),
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const agent = printing([[lost], [lost, reply], [lost, reply]]);
   const results = await runEvals(await skips(3), {
     agents: [agent],
     runs: 1,
@@ -367,7 +366,6 @@ test("runEvals reports an offline agent and stops its next runs at their first l
 });
 
 test("runEvals keeps a run whose connection comes back, and later runs recover after an outage", async () => {
-  fastClock();
   const agent = printing(
     [[lost, reply, lost, reply], [lost, lost, lost], [hit], [lost, reply]],
     false,

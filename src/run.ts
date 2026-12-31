@@ -85,7 +85,6 @@ export async function runCase(
   const home = join(root, "home");
   const lines: string[] = [];
   let sawEvent = false;
-  let lostAt: number | undefined;
   const loaded = new Set<string>();
   try {
     await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
@@ -129,9 +128,16 @@ export async function runCase(
       let killed = false;
       let timedOut = false;
       let lostConnection = false;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       const stop = () => {
+        clearTimeout(deadline);
         killed = true;
         killGroup(child.pid);
+      };
+      const disconnect = () => {
+        offline.add(agent.id);
+        lostConnection = true;
+        stop();
       };
       const consume = (line: string) => {
         if (!line.trim()) return;
@@ -144,18 +150,17 @@ export async function runCase(
           // A CLI may print a plain-text line between events; it is kept in the log but holds no tool call.
           return;
         }
+        if (lostConnection || timedOut) return;
         for (const skill of agent.detect(event)) loaded.add(skill);
         if (loaded.has(evals.skill) && !killed) stop();
         const connection = agent.connection?.(event);
         if (connection === "ok") {
-          lostAt = undefined;
+          clearTimeout(deadline);
+          deadline = undefined;
           offline.delete(agent.id);
         } else if (connection === "lost" && !killed) {
-          lostAt ??= Date.now();
-          if (!offline.has(agent.id) && Date.now() - lostAt < offlineMs) return;
-          offline.add(agent.id);
-          lostConnection = true;
-          stop();
+          if (offline.has(agent.id)) disconnect();
+          else deadline ??= setTimeout(disconnect, offlineMs);
         }
       };
       const timer = setTimeout(() => {
@@ -175,6 +180,7 @@ export async function runCase(
       child.on("close", (code) => {
         clearTimeout(timer);
         if (buffer) consume(buffer);
+        if (!killed && deadline !== undefined) disconnect();
         killGroup(child.pid);
         resolve({ code, stderr, timedOut, lostConnection });
       });
