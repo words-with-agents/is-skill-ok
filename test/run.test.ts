@@ -440,12 +440,29 @@ test("runEvals stops later runs at their first retry once an agent's retries hav
   expect(results.map((result) => Boolean(result.error))).toEqual([true, true, false, false]);
 });
 
+test("Codex keeps databases in its private home unless given scratch storage", async () => {
+  const host = await skill({ "auth.json": "{}" });
+  const home = await skill({});
+  const scratch = await skill({});
+  vi.stubEnv("CODEX_HOME", host);
+  try {
+    const input = { prompt: "hello", work: await skill({}), home };
+    const direct = await agents.codex.launch(input);
+    expect(direct.env.CODEX_SQLITE_HOME).toBe(join(home, ".codex"));
+    const staged = await agents.codex.launch({ ...input, scratch });
+    expect(staged.env.CODEX_SQLITE_HOME).toBe(scratch);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test("runCase gives each run an empty scratch folder outside its project and removes it", async () => {
   const evals = await skips(1);
   const seen: string[] = [];
   const agent: Agent = {
     ...agents.codex,
     launch: async ({ work, scratch }) => {
+      if (!scratch) throw new Error("Missing scratch folder");
       expect(await readdir(scratch)).toEqual([]);
       expect(scratch.startsWith(dirname(work))).toBe(false);
       seen.push(scratch);

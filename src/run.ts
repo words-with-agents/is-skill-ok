@@ -90,11 +90,12 @@ export async function runCase(
   const root = await mkdtemp(join(tmpdir(), "is-skill-ok-"));
   const work = join(root, "work");
   const home = join(root, "home");
-  const scratch = await scratchFolder();
+  let scratch: string | undefined;
   const lines: string[] = [];
   let sawEvent = false;
   const loaded = new Set<string>();
   try {
+    scratch = await scratchFolder();
     await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
       recursive: true,
       dereference: Boolean(options.project),
@@ -244,8 +245,12 @@ export async function runCase(
     }
     return result;
   } finally {
-    for (const folder of [root, scratch])
-      await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+    const cleanup = { recursive: true, force: true, maxRetries: 3 };
+    try {
+      await rm(root, cleanup);
+    } finally {
+      if (scratch) await rm(scratch, cleanup);
+    }
   }
 }
 

@@ -36,7 +36,7 @@ export interface LaunchInput {
   /** An empty folder the agent may use as its private home. */
   home: string;
   /** An empty folder for small files that are only needed during the run, in memory where the system allows it. */
-  scratch: string;
+  scratch?: string;
   model?: string;
 }
 
@@ -144,7 +144,7 @@ const codex: Agent = {
         prompt,
       ],
       // Codex creates its databases on every start in a new home and waits for the disk dozens of times.
-      env: { HOME: home, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: scratch },
+      env: { HOME: home, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: scratch ?? codexHome },
     };
   },
 };
