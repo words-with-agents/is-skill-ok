@@ -440,6 +440,27 @@ test("runEvals stops later runs at their first retry once an agent's retries hav
   expect(results.map((result) => Boolean(result.error))).toEqual([true, true, false, false]);
 });
 
+test("runCase gives each run an empty scratch folder outside its project and removes it", async () => {
+  const evals = await skips(1);
+  const seen: string[] = [];
+  const agent: Agent = {
+    ...agents.codex,
+    launch: async ({ work, scratch }) => {
+      expect(await readdir(scratch)).toEqual([]);
+      expect(scratch.startsWith(dirname(work))).toBe(false);
+      seen.push(scratch);
+      return {
+        command: process.execPath,
+        args: ["-e", `require("fs").writeFileSync(${JSON.stringify(join(scratch, "state"))}, "")`],
+        env: {},
+      };
+    },
+  };
+  for (const run of [1, 2]) await runCase(agent, evals, evals.cases[0]!, run, { timeoutMs: 5000 });
+  expect(new Set(seen).size).toBe(2);
+  for (const folder of seen) expect(await exists(folder)).toBe(false);
+});
+
 test("runCase leaves dependencies and git history out of a skill at a repository root", async () => {
   const dir = await skill({
     "SKILL.md": skillFile,

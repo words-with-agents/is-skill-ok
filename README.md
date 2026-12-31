@@ -196,11 +196,11 @@ node example.mjs
 
 Temporary Git projects inherit your environment and contain only this skill, without `evals`, `node_modules` or `.git`. Detection or post-setup timeout sends process-group `SIGTERM` without forced kill.
 
-| Agent       | Skill                   | Load signal                                     | Home and limits                                                                                                                                                      |
-| ----------- | ----------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | `.claude/skills/<name>` | Assistant `Skill` (`input.skill`)               | Caller home (OAuth), `--setting-sources project`, `--strict-mcp-config`, print mode                                                                                  |
-| Codex       | `.agents/skills/<name>` | Command mentions `<name>/SKILL.md` (unverified) | Private `HOME`/`CODEX_HOME` with `auth.json`, `config.toml` top-level `model*`/`model_providers.*` (headers too) from `CODEX_HOME`/`~/.codex`, `--sandbox read-only` |
-| Antigravity | `.agents/skills/<name>` | Tool parameter matches `<name>/SKILL.md`        | Private home with `~/.gemini/antigravity-cli/antigravity-oauth-token`, print mode                                                                                    |
+| Agent       | Skill                   | Load signal                                     | Home and limits                                                                                                                                                                                                     |
+| ----------- | ----------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `.claude/skills/<name>` | Assistant `Skill` (`input.skill`)               | Caller home (OAuth), `--setting-sources project`, `--strict-mcp-config`, print mode                                                                                                                                 |
+| Codex       | `.agents/skills/<name>` | Command mentions `<name>/SKILL.md` (unverified) | Private `HOME`/`CODEX_HOME` with `auth.json`, `config.toml` top-level `model*`/`model_providers.*` (headers too) from `CODEX_HOME`/`~/.codex`, `--sandbox read-only`; databases in `/dev/shm`, else the temp folder |
+| Antigravity | `.agents/skills/<name>` | Tool parameter matches `<name>/SKILL.md`        | Private home with `~/.gemini/antigravity-cli/antigravity-oauth-token`, print mode                                                                                                                                   |
 
 ## Options
 

@@ -35,6 +35,8 @@ export interface LaunchInput {
   work: string;
   /** An empty folder the agent may use as its private home. */
   home: string;
+  /** An empty folder for small files that are only needed during the run, in memory where the system allows it. */
+  scratch: string;
   model?: string;
 }
 
@@ -109,7 +111,7 @@ const codex: Agent = {
   failure: codexFailure,
   // A private HOME and CODEX_HOME keep out the user's skills, AGENTS.md, MCP servers and plugins. The login and the
   // model provider come along: auth.json, and the model keys and provider tables of config.toml.
-  launch: async ({ prompt, home, model }) => {
+  launch: async ({ prompt, home, scratch, model }) => {
     const host = codexHost();
     const codexHome = join(home, ".codex");
     await mkdir(codexHome, { recursive: true });
@@ -141,7 +143,8 @@ const codex: Agent = {
         ...(model ? ["--model", model] : []),
         prompt,
       ],
-      env: { HOME: home, CODEX_HOME: codexHome },
+      // Codex creates its databases on every start in a new home and waits for the disk dozens of times.
+      env: { HOME: home, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: scratch },
     };
   },
 };
