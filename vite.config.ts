@@ -7,6 +7,7 @@ export default defineConfig({
     format: ["esm"],
     fixedExtension: true,
     platform: "node",
+    deps: { onlyBundle: ["yaml"] },
     dts: true,
     clean: true,
     publint: true,
