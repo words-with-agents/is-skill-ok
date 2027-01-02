@@ -94,11 +94,11 @@ async function main(): Promise<number> {
   const available = firstRun ? await availableAgents() : [];
   const discovered = firstRun ? discoverSkill(process.cwd(), available) : undefined;
   const dir = discovered?.folder ?? positionals[0];
-  if (values.help || !dir) {
-    if (!values.help && values.json) throw new Error(help);
+  if (values.help) {
     console.log(help);
-    return values.help ? 0 : 1;
+    return 0;
   }
+  if (!dir) throw new Error(help);
   if (positionals.length > 1)
     throw new Error(`Expected one skill directory. Unexpected argument: ${positionals[1]}.`);
   const names = values.agents.split(",").map((id) => id.trim());

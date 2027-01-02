@@ -48,10 +48,10 @@ async function scratchFolder(): Promise<string> {
   return mkdtemp("/dev/shm/is-skill-ok-").catch(() => mkdtemp(join(tmpdir(), "is-skill-ok-")));
 }
 
-function killGroup(pid: number | undefined): void {
+function killGroup(pid: number | undefined, signal: NodeJS.Signals = "SIGTERM"): void {
   if (pid === undefined) return;
   try {
-    process.kill(-pid, "SIGTERM");
+    process.kill(-pid, signal);
   } catch {
     // The group has already exited.
   }
@@ -158,7 +158,12 @@ export async function runCase(
         killed = true;
         killGroup(child.pid);
       };
-      options.signal?.addEventListener("abort", stop, { once: true });
+      let escalation: ReturnType<typeof setTimeout> | undefined;
+      const cancel = () => {
+        stop();
+        escalation = setTimeout(() => killGroup(child.pid, "SIGKILL"), 1000);
+      };
+      options.signal?.addEventListener("abort", cancel, { once: true });
       const disconnect = () => {
         offline.add(agent.id);
         lostConnection = true;
@@ -214,7 +219,8 @@ export async function runCase(
       });
       child.on("error", reject);
       child.on("close", (code) => {
-        options.signal?.removeEventListener("abort", stop);
+        options.signal?.removeEventListener("abort", cancel);
+        clearTimeout(escalation);
         clearTimeout(timer);
         if (buffer) consume(buffer);
         clearTimeout(deadline);

@@ -8,6 +8,7 @@ import { expect, test } from "vite-plus/test";
 test.each([
   [["--agent", "codex"], "Unknown option '--agent'"],
   [["--agent.name"], "Unknown option '--agent.name'"],
+  [["--jobs", "2"], "Usage: is-skill-ok"],
   [["--jobs"], "Option '--jobs"],
   [["first-skill", "second-skill"], "second-skill"],
 ] as const)("rejects invalid arguments before reading any skill: %j", (args, problem) => {

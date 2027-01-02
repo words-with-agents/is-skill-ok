@@ -543,7 +543,10 @@ test("cancelling after the first event cannot pass a skip case", async () => {
     async launch() {
       return {
         command: process.execPath,
-        args: ["-e", 'console.log("{}"); setInterval(() => {}, 1000)'],
+        args: [
+          "-e",
+          'process.on("SIGTERM", () => {}); console.log("{}"); setInterval(() => {}, 1000)',
+        ],
         env: {},
       };
     },
