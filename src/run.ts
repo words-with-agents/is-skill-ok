@@ -23,6 +23,8 @@ export interface CaseResult {
 }
 
 export interface RunOptions {
+  /** Stop active agents and skip queued cases on abort. */
+  signal?: AbortSignal;
   agents: Agent[];
   runs: number;
   /** Agent processes at once. */
@@ -46,10 +48,10 @@ async function scratchFolder(): Promise<string> {
   return mkdtemp("/dev/shm/is-skill-ok-").catch(() => mkdtemp(join(tmpdir(), "is-skill-ok-")));
 }
 
-function killGroup(pid: number | undefined): void {
+function killGroup(pid: number | undefined, signal: NodeJS.Signals = "SIGTERM"): void {
   if (pid === undefined) return;
   try {
-    process.kill(-pid, "SIGTERM");
+    process.kill(-pid, signal);
   } catch {
     // The group has already exited.
   }
@@ -81,7 +83,7 @@ export async function runCase(
   evals: SkillEvals,
   item: TriggerCase,
   index: number,
-  options: Pick<RunOptions, "model" | "timeoutMs" | "logDir" | "project">,
+  options: Pick<RunOptions, "model" | "timeoutMs" | "logDir" | "project" | "signal">,
   /** Agents whose API gave an earlier run no reply. Their next run stops at its first failed request, or clears the entry. */
   offline = new Set<AgentId>(),
 ): Promise<CaseResult> {
@@ -95,6 +97,10 @@ export async function runCase(
   let sawEvent = false;
   const loaded = new Set<string>();
   try {
+    const checkCancellation = () => {
+      if (options.signal?.aborted) throw new Error("Evaluation cancelled.");
+    };
+    checkCancellation();
     scratch = await scratchFolder();
     await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
       recursive: true,
@@ -114,6 +120,7 @@ export async function runCase(
     await mkdir(home);
     // Antigravity and Codex look for project files up to the repository root; this keeps them inside the project.
     await run("git", ["init", "-q"], { cwd: work });
+    checkCancellation();
     const launch = await agent.launch({
       prompt: item.prompt,
       work,
@@ -121,6 +128,7 @@ export async function runCase(
       scratch,
       model: options.model ?? agent.defaultModel,
     });
+    checkCancellation();
     const exit = await new Promise<{
       code: number | null;
       stderr: string;
@@ -150,6 +158,12 @@ export async function runCase(
         killed = true;
         killGroup(child.pid);
       };
+      let escalation: ReturnType<typeof setTimeout> | undefined;
+      const cancel = () => {
+        stop();
+        escalation = setTimeout(() => killGroup(child.pid, "SIGKILL"), 1000);
+      };
+      options.signal?.addEventListener("abort", cancel, { once: true });
       const disconnect = () => {
         offline.add(agent.id);
         lostConnection = true;
@@ -205,6 +219,8 @@ export async function runCase(
       });
       child.on("error", reject);
       child.on("close", (code) => {
+        options.signal?.removeEventListener("abort", cancel);
+        clearTimeout(escalation);
         clearTimeout(timer);
         if (buffer) consume(buffer);
         clearTimeout(deadline);
@@ -215,6 +231,7 @@ export async function runCase(
         resolve({ code, stderr, timedOut, lostConnection, failure });
       });
     });
+    checkCancellation();
     const hit = loaded.has(evals.skill);
     const failed =
       !hit && (exit.timedOut || exit.lostConnection || exit.failure !== undefined || !sawEvent);
@@ -266,6 +283,7 @@ export async function runEvals(evals: SkillEvals, options: RunOptions): Promise<
   await Promise.all(
     Array.from({ length: Math.min(options.jobs, queue.length) }, async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {
+        if (options.signal?.aborted) return;
         const { agent, item, index } = next;
         const result = await runCase(agent, evals, item, index, options, offline).catch(
           // One broken run, such as a temp folder that will not delete, should not throw away the others.
@@ -280,7 +298,7 @@ export async function runEvals(evals: SkillEvals, options: RunOptions): Promise<
           }),
         );
         results.push(result);
-        options.onResult?.(result);
+        if (!options.signal?.aborted) options.onResult?.(result);
       }
     }),
   );
