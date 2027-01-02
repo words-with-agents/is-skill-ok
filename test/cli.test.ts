@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 
 test.each([
-  [["--json"], "Usage: is-skill-ok"],
   [["--agent", "codex"], "Unknown option '--agent'"],
   [["--jobs"], "Option '--jobs"],
   [["first-skill", "second-skill"], "second-skill"],
@@ -16,6 +15,37 @@ test.each([
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain(problem);
   expect(result.stderr).not.toContain("    at ");
+});
+
+test("emits parseable JSON errors on stdout when --json is passed", () => {
+  const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
+  for (const args of [["--json"], ["--bogus-flag", "--json"], ["nonexistent-dir", "--json"]]) {
+    const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toBe("");
+    const parsed = JSON.parse(result.stdout) as { ok: boolean; error: string };
+    expect(parsed.ok).toBe(false);
+    expect(parsed.error.length).toBeGreaterThan(0);
+  }
+});
+
+test("wraps --help lines within 80 columns and gives a next step on missing SKILL.md", () => {
+  const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+  expect(help.status).toBe(0);
+  for (const line of help.stdout.split("\n")) {
+    expect(line.length).toBeLessThanOrEqual(80);
+  }
+
+  const empty = mkdtempSync(join(tmpdir(), "is-skill-ok-empty-"));
+  try {
+    const miss = spawnSync(process.execPath, [cli, empty], { encoding: "utf8" });
+    expect(miss.status).toBe(1);
+    expect(miss.stderr).toContain("SKILL.md");
+    expect(miss.stderr).toMatch(/is-skill-ok --help|Pass /);
+  } finally {
+    rmSync(empty, { force: true, recursive: true });
+  }
 });
 
 test("bare invocation asks which workspace skill to check", () => {

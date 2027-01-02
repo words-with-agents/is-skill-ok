@@ -6,23 +6,56 @@ import { discoverSkill, login, skillCommand } from "./discover.ts";
 import { OutsideProjectError, readProjectEvals } from "./evals.ts";
 import { type CaseResult, runEvals, score } from "./run.ts";
 
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EPIPE") throw error;
+  process.exit(141);
+});
+
 const help = `Usage: is-skill-ok <skill-dir> [options]
 
-Runs every prompt in <skill-dir>/evals through each agent CLI signed in on this machine, in a fresh project
-whose only skill is this one, and reports which should-trigger prompts loaded the skill and which
-should-not prompts stayed out.
+Runs every prompt in <skill-dir>/evals through each agent CLI signed in on
+this machine, in a fresh project whose only skill is this one, and reports
+which should-trigger prompts loaded the skill and which should-not prompts
+stayed out.
 
-With no arguments, finds a skill in the current project and uses available agent CLIs.
+With no arguments, finds a skill in the current project and uses available
+agent CLIs.
 
 Options:
-  --agents <list>   Comma-separated: claude-code, codex, antigravity-cli (default: all three)
+  --agents <list>   Comma-separated: claude-code, codex, antigravity-cli
+                    (default: all three)
   --runs <n>        Runs per prompt (default: 1)
   --jobs <n>        Agent processes at once, 1 to 3 (default: 3)
-  --model <model>   Model for every agent run (default: sonnet for Claude Code, the CLI's own for the others)
-  --timeout <s>     Stop a run that has not loaded the skill after this many seconds (default: 240)
-  --logs <dir>      Keep each run's JSON events in <dir>/<agent>/<index>-<case>.run<n>.jsonl
+  --model <model>   Model for every agent run (default: sonnet for Claude
+                    Code, the CLI's own for the others)
+  --timeout <s>     Stop a run that has not loaded the skill after this many
+                    seconds (default: 240)
+  --logs <dir>      Keep each run's JSON events in
+                    <dir>/<agent>/<index>-<case>.run<n>.jsonl
   --json            Print the results as JSON
   -h, --help        Show this help`;
+
+function wantsJson(argv: readonly string[]): boolean {
+  const stop = argv.indexOf("--");
+  const head = stop === -1 ? argv : argv.slice(0, stop);
+  return head.includes("--json");
+}
+
+function formatError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const code = "code" in error ? error.code : undefined;
+  if (code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
+    const first = error.message.split(".")[0] ?? error.message;
+    return `${first}. Run is-skill-ok --help for options.`;
+  }
+  if (code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE") {
+    return `${error.message}. Run is-skill-ok --help for options.`;
+  }
+  if (error.message.endsWith("has no SKILL.md.")) {
+    return `${error.message} Pass a skill folder with SKILL.md, or run is-skill-ok --help.`;
+  }
+  return error.message;
+}
 
 function count(name: string, value: string, max = Infinity): number {
   const number = Number(value);
@@ -118,7 +151,12 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
+    const message = formatError(error);
+    if (wantsJson(process.argv.slice(2))) {
+      console.log(JSON.stringify({ ok: false, error: message }, null, 2));
+    } else {
+      console.error(message);
+    }
     process.exitCode = 1;
   },
 );
