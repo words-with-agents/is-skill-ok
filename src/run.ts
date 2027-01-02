@@ -97,6 +97,10 @@ export async function runCase(
   let sawEvent = false;
   const loaded = new Set<string>();
   try {
+    const checkCancellation = () => {
+      if (options.signal?.aborted) throw new Error("Evaluation cancelled.");
+    };
+    checkCancellation();
     scratch = await scratchFolder();
     await cp(evals.dir, join(work, agent.skillsDir, evals.skill), {
       recursive: true,
@@ -116,7 +120,7 @@ export async function runCase(
     await mkdir(home);
     // Antigravity and Codex look for project files up to the repository root; this keeps them inside the project.
     await run("git", ["init", "-q"], { cwd: work });
-    options.signal?.throwIfAborted();
+    checkCancellation();
     const launch = await agent.launch({
       prompt: item.prompt,
       work,
@@ -124,7 +128,7 @@ export async function runCase(
       scratch,
       model: options.model ?? agent.defaultModel,
     });
-    options.signal?.throwIfAborted();
+    checkCancellation();
     const exit = await new Promise<{
       code: number | null;
       stderr: string;
@@ -221,6 +225,7 @@ export async function runCase(
         resolve({ code, stderr, timedOut, lostConnection, failure });
       });
     });
+    checkCancellation();
     const hit = loaded.has(evals.skill);
     const failed =
       !hit && (exit.timedOut || exit.lostConnection || exit.failure !== undefined || !sawEvent);

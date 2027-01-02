@@ -515,7 +515,7 @@ test("aborting during launch cleans up and skips queued runs", async () => {
     async launch({ home, scratch }) {
       folders.push(home);
       if (scratch) folders.push(scratch);
-      controller.abort();
+      controller.abort(null);
       return { command: process.execPath, args: ["--version"], env: {} };
     },
   };
@@ -527,6 +527,37 @@ test("aborting during launch cleans up and skips queued runs", async () => {
     signal: controller.signal,
   });
   expect(results).toHaveLength(1);
+  expect(results[0]?.error).toBe("Evaluation cancelled.");
   expect(folders).toHaveLength(2);
   for (const folder of folders) expect(await exists(folder)).toBe(false);
+});
+
+test("cancelling after the first event cannot pass a skip case", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]\n",
+  });
+  const controller = new AbortController();
+  const agent: Agent = {
+    ...agents.codex,
+    async launch() {
+      return {
+        command: process.execPath,
+        args: ["-e", 'console.log("{}"); setInterval(() => {}, 1000)'],
+        env: {},
+      };
+    },
+    detect() {
+      controller.abort();
+      return [];
+    },
+  };
+  const results = await runEvals(await readSkillEvals(dir), {
+    agents: [agent],
+    runs: 1,
+    jobs: 1,
+    timeoutMs: 2000,
+    signal: controller.signal,
+  });
+  expect(results[0]).toMatchObject({ pass: false, error: "Evaluation cancelled." });
 });
