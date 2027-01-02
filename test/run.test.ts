@@ -502,3 +502,31 @@ test("runCase leaves dependencies and git history out of a skill at a repository
   expect(result.error).toBeUndefined();
   expect(staged.sort()).toEqual(["SKILL.md", "scripts", join("scripts", "tune.mjs")]);
 });
+
+test("aborting during launch cleans up and skips queued runs", async () => {
+  const dir = await skill({
+    "SKILL.md": skillFile,
+    "evals/triggers.yaml": "skip: [hello]\n",
+  });
+  const controller = new AbortController();
+  const folders: string[] = [];
+  const agent: Agent = {
+    ...agents.codex,
+    async launch({ home, scratch }) {
+      folders.push(home);
+      if (scratch) folders.push(scratch);
+      controller.abort();
+      return { command: process.execPath, args: ["--version"], env: {} };
+    },
+  };
+  const results = await runEvals(await readSkillEvals(dir), {
+    agents: [agent],
+    runs: 2,
+    jobs: 1,
+    timeoutMs: 1000,
+    signal: controller.signal,
+  });
+  expect(results).toHaveLength(1);
+  expect(folders).toHaveLength(2);
+  for (const folder of folders) expect(await exists(folder)).toBe(false);
+});

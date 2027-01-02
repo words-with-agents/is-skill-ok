@@ -6,9 +6,11 @@ import { discoverSkill, login, skillCommand } from "./discover.ts";
 import { OutsideProjectError, readProjectEvals } from "./evals.ts";
 import { type CaseResult, runEvals, score } from "./run.ts";
 
+const output = new AbortController();
 process.stdout.on("error", (error: NodeJS.ErrnoException) => {
   if (error.code !== "EPIPE") throw error;
-  process.exit(141);
+  process.exitCode = 141;
+  output.abort();
 });
 
 const help = `Usage: is-skill-ok <skill-dir> [options]
@@ -45,11 +47,11 @@ function formatError(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   const code = "code" in error ? error.code : undefined;
   if (code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
-    const first = error.message.split(".")[0] ?? error.message;
+    const first = error.message.split(". To specify a positional argument")[0] ?? error.message;
     return `${first}. Run is-skill-ok --help for options.`;
   }
   if (code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE") {
-    return `${error.message}. Run is-skill-ok --help for options.`;
+    return `${error.message.replace(/\.$/, "")}. Run is-skill-ok --help for options.`;
   }
   if (error.message.endsWith("has no SKILL.md.")) {
     return `${error.message} Pass a skill folder with SKILL.md, or run is-skill-ok --help.`;
@@ -126,6 +128,7 @@ async function main(): Promise<number> {
   }
   const results = await runEvals(evals, {
     project: discovered?.project,
+    signal: output.signal,
     agents: ids.map((id) => agents[id]),
     runs: count("runs", values.runs),
     jobs: count("jobs", values.jobs, 3),
@@ -134,6 +137,7 @@ async function main(): Promise<number> {
     logDir: values.logs && resolve(values.logs),
     onResult: values.json ? undefined : (result) => console.log(line(result)),
   });
+  if (output.signal.aborted) return 141;
   const scores = ids.map((id) => score(results, id));
   if (values.json) console.log(JSON.stringify({ skill: evals.skill, scores, results }, null, 2));
   else {
@@ -148,9 +152,10 @@ async function main(): Promise<number> {
 
 main().then(
   (code) => {
-    process.exitCode = code;
+    if (!output.signal.aborted) process.exitCode = code;
   },
   (error: unknown) => {
+    if (output.signal.aborted) return;
     const message = formatError(error);
     if (wantsJson(process.argv.slice(2))) {
       console.log(JSON.stringify({ ok: false, error: message }, null, 2));
